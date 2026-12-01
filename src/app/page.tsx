@@ -82,9 +82,16 @@ interface SavedPreset {
 type Stage = "idle" | "reach" | "places" | "analyze" | "done";
 
 function priceSymbol(level: string): string {
-  const normalized = level.replace("PRICE_LEVEL_", "");
-  const count = { FREE: 0, CHEAP: 1, MODERATE: 2, EXPENSIVE: 3, VERY_EXPENSIVE: 4 }[normalized] ?? 0;
-  return count === 0 ? "Free" : "$".repeat(count);
+  const map: Record<string, string> = {
+    FREE: "Free",
+    INEXPENSIVE: "$",
+    CHEAP: "$",
+    MODERATE: "$$",
+    EXPENSIVE: "$$$",
+    VERY_EXPENSIVE: "$$$$",
+  };
+  const normalized = level.replace("PRICE_LEVEL_", "").toUpperCase();
+  return map[normalized] ?? level;
 }
 
 const STAGE_LABEL: Record<Stage, string> = {
@@ -634,7 +641,7 @@ export default function Page() {
         >
           Show map
         </button>
-        <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+        <div className={selectedVenue ? "flex min-w-0 flex-1 flex-col overflow-y-auto p-0" : "flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4"}>
           {selectedVenue ? (
             <DetailSheet
               venue={selectedVenue}
@@ -642,6 +649,7 @@ export default function Page() {
               why={whyOf(selectedVenue.placeId)}
               isWinner={selectedVenue.placeId === analyze?.winner.placeId}
               people={people}
+              matchedTags={tagsOf(selectedVenue.placeId)}
               onClose={() => setSelectedId(null)}
               saved={savedPlaces.has(selectedVenue.placeId)}
               onToggleSaved={toggleSaved}
@@ -696,35 +704,33 @@ export default function Page() {
                     </span>
                   </button>
                 ))}
-                {!editOpen && (
-                  <button
-                    onClick={() => setEditOpen(true)}
-                    className="rounded-full border border-neutral-200 px-2.5 py-1 text-xs font-medium text-neutral-500 transition hover:border-neutral-400 hover:text-neutral-800 dark:border-neutral-700 dark:text-neutral-400 dark:hover:border-neutral-500 dark:hover:text-neutral-200"
-                  >
-                    Edit
-                  </button>
-                )}
               </section>
 
-              {!editOpen && (vibe.trim() || parseMustHaves(mustHaves).length > 0) && (
+              {!editOpen && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Vibe and must-haves summary">
-                  {vibe.trim() && (
-                    <span className="min-w-0 truncate font-medium text-neutral-600 dark:text-neutral-300">{vibe}</span>
-                  )}
-                  {parseMustHaves(mustHaves).slice(0, 2).map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap dark:border-neutral-700 dark:bg-neutral-800"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                  {parseMustHaves(mustHaves).length > 2 && (
-                    <span className="text-[11px] text-neutral-500 dark:text-neutral-400">+{parseMustHaves(mustHaves).length - 2}</span>
+                  {vibe.trim() || parseMustHaves(mustHaves).length > 0 ? (
+                    <>
+                      {vibe.trim() && (
+                        <span className="min-w-0 truncate font-medium text-neutral-600 dark:text-neutral-300">{vibe}</span>
+                      )}
+                      {parseMustHaves(mustHaves).slice(0, 2).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap dark:border-neutral-700 dark:bg-neutral-800"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                      {parseMustHaves(mustHaves).length > 2 && (
+                        <span className="text-[11px] text-neutral-500 dark:text-neutral-400">+{parseMustHaves(mustHaves).length - 2}</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-neutral-500 dark:text-neutral-400">Add vibe or edit people</span>
                   )}
                   <button
                     onClick={() => setEditOpen(true)}
-                    className="ml-auto shrink-0 text-xs font-medium text-neutral-500 underline-offset-2 transition hover:text-neutral-800 hover:underline dark:text-neutral-400 dark:hover:text-neutral-200"
+                    className="ml-auto shrink-0 text-xs font-medium text-blue-600 underline-offset-2 transition hover:underline dark:text-blue-400"
                   >
                     Edit
                   </button>
