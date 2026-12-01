@@ -177,9 +177,20 @@ function fallbackSearch(textQuery: string, geometry: IsoGeometry, maxResults: nu
     .map((entry) => entry.result);
 }
 
+export interface SearchPlacesOptions {
+  /** When true, use the curated fallback venues even if a Places key is set. */
+  forceFallback?: boolean;
+}
+
 /** Text search restricted to the polygon bbox (10-min cache). */
-export async function searchPlaces(textQuery: string, geometry: IsoGeometry, maxResults = 20): Promise<PlaceResult[]> {
-  if (!hasPlacesKey()) return fallbackSearch(textQuery, geometry, maxResults);
+export async function searchPlaces(
+  textQuery: string,
+  geometry: IsoGeometry,
+  maxResults = 20,
+  options?: SearchPlacesOptions | boolean,
+): Promise<PlaceResult[]> {
+  const forceFallback = typeof options === "boolean" ? options : Boolean(options?.forceFallback);
+  if (forceFallback || !hasPlacesKey()) return fallbackSearch(textQuery, geometry, maxResults);
   const bbox = turf.bbox(geometry);
   const key = `search:${textQuery}|${bbox.map((n) => n.toFixed(4)).join(",")}|${maxResults}`;
   const hit = ttlGet(searchCache, key);

@@ -72,12 +72,16 @@ function batches<T>(items: T[], size: number): T[][] {
 }
 
 export async function POST(req: NextRequest) {
-  let body: { venues?: unknown; vibe?: unknown; mustHaves?: unknown };
+  let body: { venues?: unknown; vibe?: unknown; mustHaves?: unknown; useVision?: unknown; useCache?: unknown };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
+  const apiKeyOverride = req.headers.get("x-meta-api-key")?.trim() || undefined;
+  const useVision = body.useVision === false ? false : true;
+  const useCache = body.useCache === false ? false : true;
+  const bypassCache = useCache === false;
   const venues = body.venues as AnalyzeVenue[] | undefined;
   const vibe = typeof body.vibe === "string" ? body.vibe : undefined;
   const mustHaves = Array.isArray(body.mustHaves)
@@ -113,16 +117,21 @@ export async function POST(req: NextRequest) {
     ].join("\n"),
     reasoningEffort: "minimal",
     promptCacheKey: "ember-triage-v1",
-    cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe, mustHaves },
+    cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe, mustHaves, useVision },
     maxTokens: 2048,
+    apiKeyOverride,
+    bypassCache,
   });
 
   // Download photos only for batches that will actually pay for a model
   // call — fully cached requests stay at ~$0 and finish in milliseconds.
+  // Skipped entirely when useVision is false (text-only scoring).
   const photos = new Map<string, string>();
   const batchesNeedingPhotos: AnalyzeVenue[] = [];
-  for (const batch of venueBatches) {
-    if (!(await isChatCached(batchOptions(batch)))) batchesNeedingPhotos.push(...batch);
+  if (useVision) {
+    for (const batch of venueBatches) {
+      if (!(await isChatCached(batchOptions(batch)))) batchesNeedingPhotos.push(...batch);
+    }
   }
   await Promise.all(
     batchesNeedingPhotos.map(async (v) => {
@@ -134,7 +143,9 @@ export async function POST(req: NextRequest) {
   const runBatch = async (batch: AnalyzeVenue[], i: number) => {
     const result = await chatJson<{ scores: BatchScore[] }>({
       ...batchOptions(batch),
-      imagesBase64: batch.map((v) => photos.get(v.placeId)).filter((x): x is string => Boolean(x)),
+      imagesBase64: useVision
+        ? batch.map((v) => photos.get(v.placeId)).filter((x): x is string => Boolean(x))
+        : undefined,
     });
     return {
       scores: result.data.scores ?? [],
@@ -186,8 +197,10 @@ export async function POST(req: NextRequest) {
       // Stage 2 reads Stage 1's visual notes; photos are not re-sent.
       reasoningEffort: "medium",
       promptCacheKey: "ember-triage-v1",
-      cacheKeyPayload: { finalists: finalists.map((s) => s.placeId), vibe },
+      cacheKeyPayload: { finalists: finalists.map((s) => s.placeId), vibe, useVision },
       maxTokens: 3500,
+      apiKeyOverride,
+      bypassCache,
     });
 
     const totalCost = +(stage1.reduce((a, s) => a + s.costUsd, 0) + stage2.costUsd).toFixed(6);

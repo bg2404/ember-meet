@@ -51,6 +51,7 @@ export async function POST(req: NextRequest) {
   }
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!message) return NextResponse.json({ error: "message is required" }, { status: 400 });
+  const apiKeyOverride = req.headers.get("x-meta-api-key")?.trim() || undefined;
 
   const user = [
     `Existing people: ${JSON.stringify(body.people ?? [])}`,
@@ -68,6 +69,7 @@ export async function POST(req: NextRequest) {
       reasoningEffort: "minimal",
       promptCacheKey: "ember-plan-v1",
       cacheKeyPayload: { message, people: body.people ?? [] },
+      apiKeyOverride,
     });
     return NextResponse.json({ ...result.data, costUsd: result.costUsd, cached: result.cached });
   } catch (err) {

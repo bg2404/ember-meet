@@ -28,12 +28,13 @@ export interface VenueResult {
 }
 
 export async function POST(req: NextRequest) {
-  let body: { geometry?: unknown; people?: unknown; query?: unknown };
+  let body: { geometry?: unknown; people?: unknown; query?: unknown; source?: unknown };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
+  const source = body.source === "showcase" || body.source === "live" ? body.source : undefined;
 
   const geometry = body.geometry as IsoGeometry | undefined;
   const people = body.people as {
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const found = await searchPlaces(query, geometry);
+    const found = await searchPlaces(query, geometry, 20, { forceFallback: source === "showcase" });
     const inside = filterByPolygon(found, geometry);
     const minutes = await perPersonMinutes(people, inside);
     const venues: VenueResult[] = inside.map((place) => {

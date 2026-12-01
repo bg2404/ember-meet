@@ -160,8 +160,21 @@ export default function Page() {
   const [newPresetOpen, setNewPresetOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
   const [planBusy, setPlanBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [placesSource, setPlacesSource] = useState<"live" | "showcase">("live");
+  const [useVision, setUseVision] = useState(true);
+  const [useCache, setUseCache] = useState(true);
+  const [customMetaKey, setCustomMetaKey] = useState("");
+  const [keyEditorOpen, setKeyEditorOpen] = useState(false);
+  const [keyDraft, setKeyDraft] = useState("");
+  const [serverConfig, setServerConfig] = useState<{
+    hasMetaKey: boolean;
+    hasPlacesKey: boolean;
+    fallbackVenueCount: number;
+  } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const startedRef = useRef(false);
+  const skipFirstSourceRef = useRef(true);
 
   const running = stage === "reach" || stage === "places" || stage === "analyze";
   const activeGeometry = result?.intersection ?? (showPartial && result?.partial ? result.partial.geometry : null);
@@ -182,6 +195,18 @@ export default function Page() {
   }, [theme]);
 
   useEffect(() => {
+    localStorage.setItem("ember-places-source", placesSource);
+  }, [placesSource]);
+
+  useEffect(() => {
+    localStorage.setItem("ember-use-vision", useVision ? "1" : "0");
+  }, [useVision]);
+
+  useEffect(() => {
+    localStorage.setItem("ember-use-cache", useCache ? "1" : "0");
+  }, [useCache]);
+
+  useEffect(() => {
     if (!newPresetOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setNewPresetOpen(false);
@@ -189,6 +214,15 @@ export default function Page() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [newPresetOpen]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSettingsOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOpen]);
 
   const runFlow = useCallback(async (current: Person[], vibeStr: string, mustHavesStr: string) => {
     abortRef.current?.abort();
@@ -235,7 +269,7 @@ export default function Page() {
       const placesRes = await fetch("/api/places", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ geometry, people: reachable, query }),
+        body: JSON.stringify({ geometry, people: reachable, query, source: placesSource }),
         signal,
       });
       const placesData = (await placesRes.json()) as { venues?: VenueResult[]; error?: string };
@@ -245,7 +279,7 @@ export default function Page() {
         const retryRes = await fetch("/api/places", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ geometry, people: reachable, query: "restaurants cafes bars" }),
+          body: JSON.stringify({ geometry, people: reachable, query: "restaurants cafes bars", source: placesSource }),
           signal,
         });
         const retryData = (await retryRes.json()) as { venues?: VenueResult[]; error?: string };
@@ -262,8 +296,17 @@ export default function Page() {
       setStage("analyze");
       const analyzeRes = await fetch("/api/analyze", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ venues: found, vibe: vibeStr || undefined, mustHaves: parseMustHaves(mustHavesStr) }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(customMetaKey.trim() ? { "x-meta-api-key": customMetaKey.trim() } : {}),
+        },
+        body: JSON.stringify({
+          venues: found,
+          vibe: vibeStr || undefined,
+          mustHaves: parseMustHaves(mustHavesStr),
+          useVision,
+          useCache,
+        }),
         signal,
       });
       const analyzeData = (await analyzeRes.json()) as typeof analyze & { error?: string };
@@ -278,15 +321,60 @@ export default function Page() {
       setAnalyze(null);
       setStage("done");
     }
-  }, []);
+  }, [placesSource, useVision, useCache, customMetaKey]);
 
-  // Single-flow auto-run on first load.
+  // Fetch capability flags, restore session key + settings, then auto-run.
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    void runFlow(people, PRESETS[0].vibe ?? "", (PRESETS[0].mustHaves ?? []).join(", "));
+    (async () => {
+      // Custom Meta key lives in sessionStorage only — never localStorage.
+      try {
+        const savedKey = sessionStorage.getItem("ember-meta-key");
+        if (savedKey) setCustomMetaKey(savedKey);
+      } catch {
+        // sessionStorage unavailable (private mode): fall through.
+      }
+      const savedVision = localStorage.getItem("ember-use-vision");
+      if (savedVision === "0" || savedVision === "1") setUseVision(savedVision === "1");
+      const savedCache = localStorage.getItem("ember-use-cache");
+      if (savedCache === "0" || savedCache === "1") setUseCache(savedCache === "1");
+      const savedSource = localStorage.getItem("ember-places-source");
+      let initialSource: "live" | "showcase" = "live";
+      try {
+        const res = await fetch("/api/config");
+        if (res.ok) {
+          const config = (await res.json()) as {
+            hasMetaKey: boolean;
+            hasPlacesKey: boolean;
+            fallbackVenueCount: number;
+          };
+          setServerConfig(config);
+          initialSource = config.hasPlacesKey ? "live" : "showcase";
+        }
+      } catch {
+        // Config probe failed: fall back to saved/default source.
+      }
+      if (savedSource === "live" || savedSource === "showcase") {
+        initialSource = savedSource;
+      } else {
+        setPlacesSource(initialSource);
+      }
+      skipFirstSourceRef.current = true;
+      void runFlow(people, PRESETS[0].vibe ?? "", (PRESETS[0].mustHaves ?? []).join(", "));
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Re-run the flow automatically when the places source switches.
+  useEffect(() => {
+    if (skipFirstSourceRef.current) {
+      skipFirstSourceRef.current = false;
+      return;
+    }
+    void runFlow(people, vibe, mustHaves);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placesSource]);
 
   const updatePerson = (id: string, patch: Partial<Person>) => {
     setPeople((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
@@ -389,7 +477,10 @@ export default function Page() {
     try {
       const res = await fetch("/api/plan", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(customMetaKey.trim() ? { "x-meta-api-key": customMetaKey.trim() } : {}),
+        },
         body: JSON.stringify({
           message:
             "Invent a complete new EmberMeet preset: a fun South Florida group of 2-5 people, sensing varied neighborhoods, mixed walk/bike/drive modes, varied 10-40 minute budgets. Return action replace with the full people list and a vibe.",
@@ -490,7 +581,10 @@ export default function Page() {
     try {
       const res = await fetch("/api/plan", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(customMetaKey.trim() ? { "x-meta-api-key": customMetaKey.trim() } : {}),
+        },
         body: JSON.stringify({ message, people, vibe: vibe || undefined }),
       });
       const data = (await res.json()) as PlanResult & { error?: string };
@@ -565,6 +659,27 @@ export default function Page() {
   const labelOf = (id: string) => people.find((p) => p.id === id)?.name || people.find((p) => p.id === id)?.label || id;
   const dark = theme === "dark";
   const partialShown = showPartial && result?.partial ? result.partial.geometry : null;
+  const hasLiveMetaKey = customMetaKey.trim().length > 0 || Boolean(serverConfig?.hasMetaKey);
+  const keyBadge = customMetaKey.trim()
+    ? { label: "● Custom", className: "text-emerald-600 dark:text-emerald-400" }
+    : serverConfig?.hasMetaKey
+      ? { label: "● Live", className: "text-emerald-600 dark:text-emerald-400" }
+      : { label: "● Missing", className: "text-amber-600 dark:text-amber-400" };
+  const saveCustomKey = () => {
+    const key = keyDraft.trim();
+    if (key) {
+      sessionStorage.setItem("ember-meta-key", key);
+      setCustomMetaKey(key);
+    }
+    setKeyDraft("");
+    setKeyEditorOpen(false);
+  };
+  const clearCustomKey = () => {
+    sessionStorage.removeItem("ember-meta-key");
+    setCustomMetaKey("");
+    setKeyDraft("");
+    setKeyEditorOpen(false);
+  };
 
   const rankedCards = useMemo(() => {
     if (!venues) return [];
@@ -1170,17 +1285,136 @@ export default function Page() {
               </div>
             </>
           )}
-          <button
-            onClick={() => setTheme(baseTheme === "dark" ? "light" : "dark")}
-            aria-label={baseTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            className="absolute top-3 right-3 z-40 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 shadow-lg backdrop-blur hover:bg-white dark:bg-[#202124]/90 dark:hover:bg-[#202124]"
-          >
-            {baseTheme === "dark" ? (
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>
-            ) : (
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
-            )}
-          </button>
+          <div className="absolute top-3 right-3 z-40 flex items-center gap-2">
+            <button
+              onClick={() => setSettingsOpen((v) => !v)}
+              aria-label="Settings"
+              aria-expanded={settingsOpen}
+              className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white/90 shadow-lg backdrop-blur hover:bg-white dark:bg-[#202124]/90 dark:hover:bg-[#202124]"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><line x1="4" y1="7" x2="20" y2="7" /><circle cx="9" cy="7" r="2.2" fill="currentColor" stroke="none" /><line x1="4" y1="12" x2="20" y2="12" /><circle cx="15" cy="12" r="2.2" fill="currentColor" stroke="none" /><line x1="4" y1="17" x2="20" y2="17" /><circle cx="7" cy="17" r="2.2" fill="currentColor" stroke="none" /></svg>
+              {hasLiveMetaKey && (
+                <span aria-hidden className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500" />
+              )}
+            </button>
+            <button
+              onClick={() => setTheme(baseTheme === "dark" ? "light" : "dark")}
+              aria-label={baseTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 shadow-lg backdrop-blur hover:bg-white dark:bg-[#202124]/90 dark:hover:bg-[#202124]"
+            >
+              {baseTheme === "dark" ? (
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>
+              ) : (
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+              )}
+            </button>
+          </div>
+          {settingsOpen && (
+            <>
+              <button aria-label="Close settings" className="fixed inset-0 z-40 cursor-default" onClick={() => setSettingsOpen(false)} />
+              <div className="absolute top-14 right-3 z-50 w-72 rounded-2xl border border-neutral-200 bg-white/95 p-3.5 shadow-2xl backdrop-blur dark:border-white/15 dark:bg-[#202124]/95">
+                <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">Appearance</p>
+                <div className="mt-1.5 flex rounded-xl bg-neutral-100 p-1 dark:bg-white/10" role="group" aria-label="Appearance">
+                  <button
+                    onClick={() => setTheme("light")}
+                    aria-pressed={baseTheme === "light"}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${baseTheme === "light" ? "bg-white shadow-sm dark:bg-[#292a2d]" : "text-neutral-500 dark:text-neutral-400"}`}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>
+                    Light
+                  </button>
+                  <button
+                    onClick={() => setTheme("dark")}
+                    aria-pressed={baseTheme === "dark"}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${baseTheme === "dark" ? "bg-white shadow-sm dark:bg-[#292a2d]" : "text-neutral-500 dark:text-neutral-400"}`}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+                    Dark
+                  </button>
+                </div>
+
+                <p className="mt-4 text-xs font-semibold text-neutral-500 dark:text-neutral-400">Places data</p>
+                <div className="mt-1.5 flex flex-col gap-1.5">
+                  <button
+                    onClick={() => setPlacesSource("live")}
+                    aria-pressed={placesSource === "live"}
+                    disabled={serverConfig != null && !serverConfig.hasPlacesKey}
+                    className={`rounded-xl border p-2.5 text-left transition ${placesSource === "live" ? "border-blue-500 bg-blue-50 dark:border-blue-400 dark:bg-blue-950/40" : "border-neutral-200 dark:border-white/10"} ${serverConfig != null && !serverConfig.hasPlacesKey ? "cursor-not-allowed opacity-50" : "hover:border-neutral-400 dark:hover:border-white/30"}`}
+                  >
+                    <span className="text-sm font-medium">Live Google Places</span>
+                    <span className="block text-xs text-neutral-500 dark:text-neutral-400">Worldwide · real photos &amp; reviews</span>
+                    {serverConfig != null && !serverConfig.hasPlacesKey && (
+                      <span className="block text-[11px] text-amber-600 dark:text-amber-400">No server key</span>
+                    )}
+                  </button>
+                  <button
+                    onClick={() => setPlacesSource("showcase")}
+                    aria-pressed={placesSource === "showcase"}
+                    className={`rounded-xl border p-2.5 text-left transition ${placesSource === "showcase" ? "border-blue-500 bg-blue-50 dark:border-blue-400 dark:bg-blue-950/40" : "border-neutral-200 hover:border-neutral-400 dark:border-white/10 dark:hover:border-white/30"}`}
+                  >
+                    <span className="text-sm font-medium">Miami Showcase</span>
+                    <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+                      {serverConfig?.fallbackVenueCount ?? 111} curated Greater Miami &amp; South FL venues (zero key)
+                    </span>
+                  </button>
+                </div>
+
+                <div className="mt-4 flex flex-col gap-2">
+                  <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-neutral-500 dark:text-neutral-400"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg>
+                    <span className="flex-1">512px photo vision</span>
+                    <input type="checkbox" checked={useVision} onChange={(e) => setUseVision(e.target.checked)} className="h-4 w-4 shrink-0 accent-emerald-600" />
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-neutral-500 dark:text-neutral-400"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" /><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" /></svg>
+                    <span className="flex-1">Local disk cache ($0 repeat)</span>
+                    <input type="checkbox" checked={useCache} onChange={(e) => setUseCache(e.target.checked)} className="h-4 w-4 shrink-0 accent-emerald-600" />
+                  </label>
+                </div>
+
+                <button
+                  onClick={() => setKeyEditorOpen((v) => !v)}
+                  aria-expanded={keyEditorOpen}
+                  className="mt-4 flex w-full items-center gap-2 border-t border-neutral-200 pt-3 text-left text-sm dark:border-white/10"
+                >
+                  <span aria-hidden>🔑</span>
+                  <span className="flex-1 font-medium">Meta API key</span>
+                  <span className={`text-xs font-medium ${keyBadge.className}`}>{keyBadge.label}</span>
+                </button>
+                {keyEditorOpen && (
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    <input
+                      type="password"
+                      value={keyDraft}
+                      onChange={(e) => setKeyDraft(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") saveCustomKey(); }}
+                      placeholder="Paste Meta API key (session only)"
+                      aria-label="Custom Meta API key"
+                      autoComplete="off"
+                      className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs dark:border-neutral-600 dark:bg-neutral-800"
+                    />
+                    <div className="flex gap-1.5">
+                      <button
+                        onClick={saveCustomKey}
+                        disabled={!keyDraft.trim()}
+                        className="flex-1 rounded-full bg-neutral-900 py-1.5 text-xs font-semibold text-white disabled:opacity-40 dark:bg-white dark:text-neutral-900"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={clearCustomKey}
+                        disabled={!customMetaKey.trim()}
+                        className="flex-1 rounded-full border border-neutral-300 py-1.5 text-xs font-semibold disabled:opacity-40 dark:border-neutral-600"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400">Stored in session only — never saved to disk.</p>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
           {!sidebarOpen && (
             <button
               onClick={() => setSidebarOpen(true)}

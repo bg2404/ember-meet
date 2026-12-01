@@ -118,6 +118,14 @@ export interface ChatOptions {
   maxTokens?: number;
   /** Provider-side prompt cache key (e.g. "ember-triage-v1"). */
   promptCacheKey?: string;
+  /**
+   * BYOK Meta API key override (session-scoped). When non-empty it is used
+   * as the Bearer token instead of MODEL_API_KEY. Never logged and never
+   * included in the disk-cache key.
+   */
+  apiKeyOverride?: string;
+  /** When true, skip reading the disk response cache (ledger still recorded). */
+  bypassCache?: boolean;
 }
 
 function cacheKey(options: ChatOptions): string {
@@ -137,6 +145,7 @@ function cacheKey(options: ChatOptions): string {
 
 /** Probe: would this exact call replay from disk at $0? */
 export async function isChatCached(options: ChatOptions): Promise<boolean> {
+  if (options.bypassCache) return false;
   return (await readCache(cacheKey(options))) !== null;
 }
 
@@ -159,10 +168,11 @@ async function writeCache(key: string, result: ChatResult<unknown>): Promise<voi
   }
 }
 
-function modelConfig(): { base: string; model: string; key: string } {
+function modelConfig(apiKeyOverride?: string): { base: string; model: string; key: string } {
   const base = process.env.MODEL_API_BASE || "https://api.meta.ai/v1";
   const model = process.env.EMBER_MODEL || "muse-ember-1.0";
-  const key = process.env.MODEL_API_KEY;
+  const trimmedOverride = apiKeyOverride?.trim();
+  const key = trimmedOverride ? trimmedOverride : process.env.MODEL_API_KEY;
   if (!key) throw new Error("MODEL_API_KEY is not configured");
   return { base: base.replace(/\/$/, ""), model, key };
 }
@@ -210,7 +220,7 @@ function toUsage(raw: unknown): Usage {
  * guard and the $10 spend cap; replays disk cache at $0.
  */
 export async function chatJson<T>(options: ChatOptions): Promise<ChatResult<T>> {
-  const cfg = modelConfig();
+  const cfg = modelConfig(options.apiKeyOverride);
 
   const promptChars =
     (options.developer ?? "").length +
@@ -221,7 +231,7 @@ export async function chatJson<T>(options: ChatOptions): Promise<ChatResult<T>> 
   }
 
   const key = cacheKey(options);
-  const hit = await readCache(key);
+  const hit = options.bypassCache ? null : await readCache(key);
   if (hit) return { ...(hit as ChatResult<T>), cached: true };
 
   // Enforce the $10 cap BEFORE spending: refuse when the worst-case cost of

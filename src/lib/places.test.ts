@@ -115,6 +115,15 @@ describe("zero-key fallback (no GOOGLE_MAPS_API_KEY)", () => {
     }
   });
 
+  it("searchPlaces with forceFallback returns fallback venues even when a key is set", async () => {
+    vi.stubEnv("GOOGLE_MAPS_API_KEY", "test-key");
+    expect(hasPlacesKey()).toBe(true);
+    const results = await searchPlaces("tacos", bboxGeometry, 20, { forceFallback: true });
+    expect(results.length).toBeGreaterThan(0);
+    expect(results[0].placeId.startsWith("demo-")).toBe(true);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it("placeDetails resolves a fallback neighborhood and venue", async () => {
     const loc = await placeDetails("demo-loc-brickell");
     expect(loc?.name).toBe("Brickell");
