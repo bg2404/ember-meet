@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+import { FALLBACK_VENUES } from "./fallback-venues";
 import { autocomplete, hasPlacesKey, perPersonMinutes, placeDetails, searchPlaces } from "./places";
 import type { PlaceResult } from "./places";
 
@@ -98,6 +99,20 @@ describe("zero-key fallback (no GOOGLE_MAPS_API_KEY)", () => {
     expect(suggestions[0].placeId.startsWith("demo-loc-")).toBe(true);
     expect(suggestions[0].name).toContain("Coral Gables");
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("fallback coverage has at least 100 venues with unique ids and valid SoFla bounds", () => {
+    expect(FALLBACK_VENUES.length).toBeGreaterThanOrEqual(100);
+    const ids = FALLBACK_VENUES.map((v) => v.placeId);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const v of FALLBACK_VENUES) {
+      expect(v.placeId.startsWith("demo-")).toBe(true);
+      expect(v.lat).toBeGreaterThanOrEqual(25.6);
+      expect(v.lat).toBeLessThanOrEqual(26.25);
+      expect(v.lng).toBeGreaterThanOrEqual(-80.45);
+      expect(v.lng).toBeLessThanOrEqual(-80.08);
+      expect(v.reviews.length).toBe(2);
+    }
   });
 
   it("placeDetails resolves a fallback neighborhood and venue", async () => {
