@@ -99,7 +99,7 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose, save
           // eslint-disable-next-line @next/next/no-img-element
           <img
             key={photos[index]}
-            src={`/api/place-photo?name=${encodeURIComponent(photos[index])}&w=800`}
+            src={`/api/place-photo?name=${encodeURIComponent(photos[index])}&w=${index === 0 ? 512 : 800}`}
             alt={venue.name}
             className="h-52 w-full object-cover"
             onError={() => {
@@ -221,14 +221,14 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose, save
               href={`https://www.google.com/maps/dir/?api=1&origin=${directionPerson.lat},${directionPerson.lng}&destination=${destination}&travelmode=${TRAVELMODE[directionPerson.costing] ?? "driving"}`}
               target="_blank"
               rel="noreferrer"
-              className="flex-1 rounded-full bg-neutral-900 py-2 text-center text-sm font-semibold text-white dark:bg-white dark:text-neutral-900"
+              className="flex-1 rounded-full bg-neutral-900 py-2 text-center text-sm font-semibold whitespace-nowrap text-white dark:bg-white dark:text-neutral-900"
             >
-              Open in Google Maps — {directionPerson.name || directionPerson.label}
+              Directions · {directionPerson.name || directionPerson.label}
             </a>
           )}
           <button
             onClick={() => void copyInvite()}
-            className="flex-1 rounded-full border border-orange-600 py-2 text-sm font-semibold text-orange-700 dark:border-orange-500 dark:text-orange-400"
+            className="flex-1 rounded-full border border-orange-600 py-2 text-sm font-semibold whitespace-nowrap text-orange-700 dark:border-orange-500 dark:text-orange-400"
           >
             {copied ? "Copied!" : "Copy invite"}
           </button>

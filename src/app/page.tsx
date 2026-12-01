@@ -428,16 +428,22 @@ export default function Page() {
   }, [rankedCards, filter, savedPlaces]);
 
   return (
-    <div className={`${dark ? "dark" : ""} flex h-dvh w-full bg-stone-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100`}>
+    <div className={`${dark ? "dark" : ""} flex h-dvh w-full overflow-hidden bg-stone-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100`}>
       <aside
-        className={`${sidebarOpen ? "flex" : "hidden"} relative fixed inset-0 z-30 w-full flex-col gap-4 overflow-y-auto border-r border-neutral-200 bg-white p-4 md:static md:z-auto md:w-[408px] md:shrink-0 dark:border-neutral-800 dark:bg-neutral-900`}
+        className={`${sidebarOpen ? "flex" : "hidden"} fixed inset-0 z-50 w-full flex-col gap-4 overflow-y-auto border-r border-neutral-200 bg-white p-4 md:relative md:inset-auto md:z-20 md:w-[408px] md:shrink-0 dark:border-neutral-800 dark:bg-neutral-900`}
       >
         <button
           onClick={() => setSidebarOpen(false)}
           aria-label="Collapse sidebar"
-          className="absolute top-3 right-2 z-40 flex h-6 w-6 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs text-neutral-500 shadow hover:text-neutral-900 md:-right-3 md:top-24 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+          className="absolute top-3 right-2 z-40 hidden h-6 w-6 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs text-neutral-500 shadow hover:text-neutral-900 md:-right-3 md:flex md:top-24 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:text-white"
         >
           {"\u203A"}
+        </button>
+        <button
+          onClick={() => setSidebarOpen(false)}
+          className="absolute bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full bg-neutral-900 px-5 py-2.5 text-sm font-semibold whitespace-nowrap text-white shadow-lg md:hidden dark:bg-white dark:text-neutral-900"
+        >
+          Show map
         </button>
           {selectedVenue ? (
             <DetailSheet
@@ -461,7 +467,7 @@ export default function Page() {
                     value={planInput}
                     onChange={(e) => setPlanInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && void submitPlan()}
-                    placeholder='Type a plan… e.g. "move Bob to 30 min"'
+                    placeholder='Type a plan… e.g. "move Lucia to 30 min"'
                     className="min-w-0 flex-1 rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
                   />
                   <button
@@ -767,7 +773,7 @@ export default function Page() {
           )}
         </aside>
 
-        <main className="relative min-w-0 flex-1">
+        <main className="relative min-w-0 flex-1 overflow-hidden">
           {running && (
             <div className="absolute top-0 right-0 left-0 z-40 h-0.5" aria-hidden>
               <div className="h-full bg-orange-500 transition-all duration-500" style={{ width: `${progress}%` }} />

@@ -192,7 +192,7 @@ export function EmberMap({
         zoom: 10,
         mapTypeControl: false,
         streetViewControl: false,
-        fullscreenControl: true,
+        fullscreenControl: false,
         // JSON `styles` are ignored on vector maps; the raster renderer is
         // what honors them, so force RASTER to guarantee the dark theme.
         renderingType: google.maps.RenderingType.RASTER,
