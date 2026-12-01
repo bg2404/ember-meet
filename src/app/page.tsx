@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmberMap, PERSON_COLORS, type MapMode } from "@/components/EmberMap";
 import { PersonAutocomplete } from "@/components/PersonAutocomplete";
 import { DetailSheet } from "@/components/DetailSheet";
+import { SafePhoto } from "@/components/SafePhoto";
 import { ReceiptPill } from "@/components/Receipt";
 import { PRESETS, presetToPeople, personId } from "@/lib/presets";
 import type { Costing, IsochroneResponse, Person } from "@/lib/types";
@@ -388,7 +389,7 @@ export default function Page() {
             <button
               key={preset.id}
               onClick={() => applyPreset(preset.id)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
                 activePreset === preset.id
                   ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-900"
                   : "border-neutral-300 text-neutral-700 hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-500"
@@ -401,7 +402,7 @@ export default function Page() {
             <button
               key={preset.id}
               onClick={() => applyPreset(preset.id)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
                 activePreset === preset.id
                   ? "border-orange-600 bg-orange-600 text-white"
                   : "border-orange-300 text-orange-700 hover:border-orange-500 dark:border-orange-700 dark:text-orange-300"
@@ -683,11 +684,12 @@ export default function Page() {
                         >
                           <span className="shrink-0 text-sm font-bold text-neutral-400">{i + 1}</span>
                           {v.photoName && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={`/api/place-photo?name=${encodeURIComponent(v.photoName)}&w=512`}
-                              alt=""
+                            <SafePhoto
+                              photoName={v.photoName}
+                              name={v.name}
+                              width={512}
                               className="h-14 w-14 shrink-0 rounded object-cover"
+                              tileClassName="h-14 w-14"
                             />
                           )}
                           <span className="min-w-0">

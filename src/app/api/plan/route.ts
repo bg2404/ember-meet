@@ -3,6 +3,7 @@ import { chatJson } from "@/lib/llm";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export interface PlanPerson {
   label: string;
@@ -62,6 +63,7 @@ export async function POST(req: NextRequest) {
       system: SYSTEM_PROMPT,
       user,
       reasoningEffort: "minimal",
+      promptCacheKey: "ember-plan-v1",
       cacheKeyPayload: { message, people: body.people ?? [] },
     });
     return NextResponse.json({ ...result.data, costUsd: result.costUsd, cached: result.cached });

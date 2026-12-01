@@ -110,6 +110,8 @@ export function EmberMap({
   hoveredPinId,
   onPinClick,
 }: Props) {
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -129,12 +131,18 @@ export function EmberMap({
     let cancelled = false;
     importLibrary("maps").then((library) => {
       if (cancelled || !containerRef.current || mapRef.current) return;
+      const initialMode = modeRef.current;
       const map = new library.Map(containerRef.current, {
         center: { lat: 25.82, lng: -80.19 },
         zoom: 10,
         mapTypeControl: false,
         streetViewControl: false,
         fullscreenControl: true,
+        // JSON `styles` are ignored on vector maps; the raster renderer is
+        // what honors them, so force RASTER to guarantee the dark theme.
+        renderingType: google.maps.RenderingType.RASTER,
+        styles: initialMode === "dark" ? DARK_STYLE : [],
+        mapTypeId: initialMode === "satellite" ? google.maps.MapTypeId.SATELLITE : google.maps.MapTypeId.ROADMAP,
       });
       mapRef.current = map;
       infoRef.current = new google.maps.InfoWindow();

@@ -3,24 +3,20 @@ import { readFileSync, existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { PRICING, SPEND_CAP_USD, TOKEN_GUARD, costOf, estimateTokens, naiveCostOf } from "./pricing";
+
+export { PRICING };
 
 // ---------------------------------------------------------------------------
 // Server-only LLM client for muse-ember-1.0 (Meta OpenAI-compatible API)
 // with a persistent $10 spend-cap ledger and local disk cache.
 // ---------------------------------------------------------------------------
 
-const SPEND_CAP_USD = 10;
-const TOKEN_GUARD = 200_000;
-
-// Declared pricing (USD per 1M tokens). Cached prefix input is the stated
-// $0.004/1M rate; non-cached rates are the published Ember list prices.
-export const PRICING = {
-  cachedInputUsdPer1M: 0.004,
-  inputUsdPer1M: 1.2,
-  outputUsdPer1M: 3.6,
-};
-
-const cacheDir = join(process.cwd(), ".ember-cache");
+// On Vercel the project filesystem is read-only outside /tmp, so fall back to
+// the only writable scratch dir.
+const cacheDir = process.env.VERCEL
+  ? join("/tmp", ".ember-cache")
+  : join(process.cwd(), ".ember-cache");
 const ledgerPath = join(cacheDir, "spend-ledger.json");
 const modelCacheDir = join(cacheDir, "model-cache");
 
@@ -92,26 +88,17 @@ async function appendLedger(entry: LedgerEntry): Promise<number> {
   const ledger = readLedger();
   ledger.spentUsd = +(ledger.spentUsd + entry.costUsd).toFixed(6);
   ledger.entries.push(entry);
-  await mkdir(cacheDir, { recursive: true });
-  await writeFile(ledgerPath, JSON.stringify(ledger, null, 2));
+  try {
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(ledgerPath, JSON.stringify(ledger, null, 2));
+  } catch {
+    // Read-only filesystem (e.g. Vercel): the call already succeeded; never
+    // fail the request over ledger persistence.
+  }
   return ledger.spentUsd;
 }
 
-export function costOf(usage: Usage): number {
-  const cached = usage.cachedInputTokens;
-  const fresh = Math.max(0, usage.promptTokens - cached);
-  return (
-    (cached / 1e6) * PRICING.cachedInputUsdPer1M +
-    (fresh / 1e6) * PRICING.inputUsdPer1M +
-    (usage.completionTokens / 1e6) * PRICING.outputUsdPer1M
-  );
-}
-
-/** Rough token estimate used for the <200K guard before spending. */
-export function estimateTokens(text: string | number): number {
-  const chars = typeof text === "string" ? text.length : text;
-  return Math.ceil(chars / 4);
-}
+export { costOf, estimateTokens };
 
 export interface ChatOptions {
   route: string;
@@ -129,6 +116,8 @@ export interface ChatOptions {
   /** Disk-cache key payload; identical payloads cost $0 on replay. */
   cacheKeyPayload?: unknown;
   maxTokens?: number;
+  /** Provider-side prompt cache key (e.g. "ember-triage-v1"). */
+  promptCacheKey?: string;
 }
 
 function cacheKey(options: ChatOptions): string {
@@ -154,15 +143,19 @@ async function readCache(key: string): Promise<ChatResult<unknown> | null> {
 }
 
 async function writeCache(key: string, result: ChatResult<unknown>): Promise<void> {
-  await mkdir(modelCacheDir, { recursive: true });
-  await writeFile(join(modelCacheDir, `${key}.json`), JSON.stringify(result, null, 2));
+  try {
+    await mkdir(modelCacheDir, { recursive: true });
+    await writeFile(join(modelCacheDir, `${key}.json`), JSON.stringify(result, null, 2));
+  } catch {
+    // Read-only filesystem: skip caching rather than failing the request.
+  }
 }
 
 function modelConfig(): { base: string; model: string; key: string } {
-  const base = process.env.MODEL_API_BASE;
-  const model = process.env.EMBER_MODEL;
+  const base = process.env.MODEL_API_BASE || "https://api.meta.ai/v1";
+  const model = process.env.EMBER_MODEL || "muse-ember-1.0";
   const key = process.env.MODEL_API_KEY;
-  if (!base || !model || !key) throw new Error("Model API is not configured (MODEL_API_BASE / EMBER_MODEL / MODEL_API_KEY)");
+  if (!key) throw new Error("MODEL_API_KEY is not configured");
   return { base: base.replace(/\/$/, ""), model, key };
 }
 
@@ -198,7 +191,19 @@ export async function chatJson<T>(options: ChatOptions): Promise<ChatResult<T>> 
   const hit = await readCache(key);
   if (hit) return { ...(hit as ChatResult<T>), cached: true };
 
+  // Enforce the $10 cap BEFORE spending: refuse when the worst-case cost of
+  // this call (full-price prompt estimate + max output) would breach it.
   const ledger = readLedger();
+  const promptEstimate = estimateTokens(promptChars) + (options.imagesBase64?.length ?? 0) * 600;
+  const worstCase =
+    (promptEstimate / 1e6) * PRICING.inputUsdPer1M +
+    ((options.maxTokens ?? 2048) / 1e6) * PRICING.outputUsdPer1M * PRICING.outputTierMultiplier;
+  if (ledger.spentUsd + worstCase > SPEND_CAP_USD) {
+    throw new Error(
+      `Spend cap: worst-case $${worstCase.toFixed(4)} would exceed $${SPEND_CAP_USD} (spent $${ledger.spentUsd.toFixed(4)})`,
+    );
+  }
+
   const userText = options.user;
   const userContent: unknown[] = [{ type: "text", text: userText }];
   for (const img of options.imagesBase64 ?? []) {
@@ -222,6 +227,7 @@ export async function chatJson<T>(options: ChatOptions): Promise<ChatResult<T>> 
       response_format: { type: "json_object" },
       reasoning_effort: options.reasoningEffort,
       max_tokens: options.maxTokens ?? 2048,
+      ...(options.promptCacheKey ? { prompt_cache_key: options.promptCacheKey } : {}),
     }),
   });
   if (!res.ok) {
@@ -281,9 +287,7 @@ export function receipt(): Receipt {
   const cachedInputTokens = calls.reduce((a, c) => a + c.cachedInputTokens, 0);
   const completionTokens = calls.reduce((a, c) => a + c.completionTokens, 0);
   const maxPromptTokens = calls.reduce((a, c) => Math.max(a, c.promptTokens), 0);
-  const naiveCostUsd =
-    (promptTokens / 1e6) * PRICING.inputUsdPer1M +
-    (completionTokens / 1e6) * PRICING.outputUsdPer1M;
+  const naiveCostUsd = naiveCostOf({ promptTokens, completionTokens, cachedInputTokens });
   const savingsPct = naiveCostUsd > 0 ? ((naiveCostUsd - ledger.spentUsd) / naiveCostUsd) * 100 : 0;
   return {
     spentUsd: ledger.spentUsd,

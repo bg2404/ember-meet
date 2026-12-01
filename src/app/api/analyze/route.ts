@@ -5,6 +5,7 @@ import { fetchPhoto } from "@/lib/places";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export interface AnalyzeVenue {
   placeId: string;
@@ -95,32 +96,40 @@ export async function POST(req: NextRequest) {
     }),
   );
 
+  const runBatch = async (batch: AnalyzeVenue[], i: number) => {
+    const result = await chatJson<{ scores: BatchScore[] }>({
+      route: "/api/analyze:stage1",
+      developer: VENUE_RUBRIC,
+      system: STAGE1_SYSTEM,
+      user: [
+        vibe ? `vibe=${vibe}` : "vibe=(none)",
+        ...batch.map((v, j) => `${j + 1}. ${venueText(v)}${photos.has(v.placeId) ? " [photo attached]" : ""}`),
+      ].join("\n"),
+      imagesBase64: batch.map((v) => photos.get(v.placeId)).filter((x): x is string => Boolean(x)),
+      reasoningEffort: "minimal",
+      promptCacheKey: "ember-triage-v1",
+      cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe },
+      maxTokens: 1024,
+    });
+    return {
+      scores: result.data.scores ?? [],
+      costUsd: result.costUsd,
+      cached: result.cached,
+      batch: i,
+      usage: result.usage,
+    };
+  };
+
   try {
-    // Stage 1: parallel 5-place batches at minimal effort, photos in user role.
-    const stage1 = await Promise.all(
-      batches(venues, STAGE1_BATCH_SIZE).map(async (batch, i) => {
-        const result = await chatJson<{ scores: BatchScore[] }>({
-          route: "/api/analyze:stage1",
-          developer: VENUE_RUBRIC,
-          system: STAGE1_SYSTEM,
-          user: [
-            vibe ? `vibe=${vibe}` : "vibe=(none)",
-            ...batch.map((v, j) => `${j + 1}. ${venueText(v)}${photos.has(v.placeId) ? " [photo attached]" : ""}`),
-          ].join("\n"),
-          imagesBase64: batch.map((v) => photos.get(v.placeId)).filter((x): x is string => Boolean(x)),
-          reasoningEffort: "minimal",
-          cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe },
-          maxTokens: 1024,
-        });
-        return {
-          scores: result.data.scores ?? [],
-          costUsd: result.costUsd,
-          cached: result.cached,
-          batch: i,
-          usage: result.usage,
-        };
-      }),
-    );
+    // Stage 1: 5-place batches at minimal effort, photos in user role. Batch 1
+    // runs first and primes the shared developer-prefix cache so the
+    // remaining batches hit it in parallel.
+    const venueBatches = batches(venues, STAGE1_BATCH_SIZE);
+    const stage1: Awaited<ReturnType<typeof runBatch>>[] = [];
+    if (venueBatches.length > 0) {
+      stage1.push(await runBatch(venueBatches[0], 0));
+      stage1.push(...(await Promise.all(venueBatches.slice(1).map((batch, i) => runBatch(batch, i + 1)))));
+    }
     const allScores = stage1.flatMap((s) => s.scores);
     const byId = new Map(venues.map((v) => [v.placeId, v]));
     const ranked = [...allScores]
@@ -149,6 +158,7 @@ export async function POST(req: NextRequest) {
       ].join("\n"),
       imagesBase64: finalists.map((s) => photos.get(s.placeId)).filter((x): x is string => Boolean(x)),
       reasoningEffort: "medium",
+      promptCacheKey: "ember-triage-v1",
       cacheKeyPayload: { finalists: finalists.map((s) => s.placeId), vibe },
       maxTokens: 1024,
     });

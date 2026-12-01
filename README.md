@@ -1,36 +1,58 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# EmberMeet
 
-## Getting Started
+AI-first N-person (1–12) road-network reachability & place-discovery app for
+Greater Miami & South Florida. Tell Muse Ember your group — or just type a
+plan in plain English — and it finds the one spot everyone can actually get
+to, then ranks the best venues there with photos and honest travel times.
 
-First, run the development server:
+Built end-to-end (ideation, code, tests, QA) in **Muse Code with
+muse-ember-1.0**, keeping total model spend inside a hard **$10 cap** — the
+live receipt (localhost / `?dev=1`) shows $0.02 of $10 used in development
+verification.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## How it works
+
+1. **Reachability** — real street-network isochrones from Valhalla
+   (throttled + cached), exact N-way Turf.js v7 intersection, plus
+   maximum-cardinality partial overlap when no common area exists.
+2. **Places** — Google Places API (New) text search, filtered strictly by
+   Turf point-in-polygon, with exact per-person routed minutes from a
+   Valhalla `sources_to_targets` matrix so times match the isochrone math.
+3. **Ranking** — 3-stage multimodal ranker on muse-ember-1.0: a 5,989-char
+   developer rubric (prefix-cached, $0.004/1M), parallel 5-place minimal
+   batches with 512px photos, and medium-effort synthesis on the top 4.
+   Repeated analyses replay from a local disk cache at $0.
+4. **Planner** — natural language → structured edits (keep / replace /
+   patch) with 1-click Undo.
+
+## Run locally
+
+```sh
+npm install
+cp .env.example .env.local   # or set the keys below
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Required env (`.env.local`, gitignored):
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` — browser Google Maps JS key
+- `GOOGLE_MAPS_API_KEY` — server-only Places (New) key
+- `MODEL_API_KEY` — Meta API key for muse-ember-1.0
+- `MODEL_API_BASE` (default `https://api.meta.ai/v1`), `EMBER_MODEL`
+  (default `muse-ember-1.0`)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Quality gates
 
-## Learn More
+```sh
+npm run typecheck && npm test && npm run build
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Budget safety
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Every model call is checked against a persistent `$10` ledger
+  **before** the request is sent; disk cache makes repeat tests $0.
+- Stalk the running total any time via the floating receipt pill on
+  localhost or `?dev=1` (per-call tokens, cache-hit %, savings vs an
+  uncached high-effort baseline, <200K tier check, remaining balance).
+- On Vercel, ledger/cache fall back to `/tmp` with safe try/catch so
+  read-only filesystems never fail a request.

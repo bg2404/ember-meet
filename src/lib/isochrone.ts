@@ -1,4 +1,5 @@
 import * as turf from "@turf/turf";
+import { intersect, maxCardinalitySubset } from "./geometry";
 import type { IsoGeometry, OriginPolygon, PartialOverlap, Person } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -71,59 +72,8 @@ async function fetchIsochrone(p: Person): Promise<IsoGeometry> {
   return geometry;
 }
 
-// ---------------------------------------------------------------------------
-// Turf.js v7 N-way intersection + maximum-cardinality partial overlap
-// ---------------------------------------------------------------------------
-
-function intersect(geometries: IsoGeometry[]): IsoGeometry | null {
-  const fc = turf.featureCollection(
-    geometries.map((g) => turf.feature(g, {})),
-  );
-  const result = turf.intersect(fc) as GeoJSON.Feature | null;
-  if (!result || !result.geometry) return null;
-  if (result.geometry.type !== "Polygon" && result.geometry.type !== "MultiPolygon") return null;
-  const geom = result.geometry as IsoGeometry;
-  if (turf.area(geom) <= 0) return null;
-  return geom;
-}
-
-function combinations<T>(items: T[], k: number): T[][] {
-  const out: T[][] = [];
-  const rec = (start: number, acc: T[]) => {
-    if (acc.length === k) {
-      out.push([...acc]);
-      return;
-    }
-    for (let i = start; i < items.length; i++) {
-      acc.push(items[i]);
-      rec(i + 1, acc);
-      acc.pop();
-    }
-  };
-  rec(0, []);
-  return out;
-}
-
-function maxCardinalitySubset(
-  polygons: OriginPolygon[],
-): { included: OriginPolygon[]; geometry: IsoGeometry } | null {
-  const n = polygons.length;
-  for (let k = n - 1; k >= 2; k--) {
-    let best: { included: OriginPolygon[]; geometry: IsoGeometry } | null = null;
-    let bestArea = 0;
-    for (const subset of combinations(polygons, k)) {
-      const geom = intersect(subset.map((p) => p.geometry));
-      if (!geom) continue;
-      const area = turf.area(geom);
-      if (area > bestArea) {
-        bestArea = area;
-        best = { included: subset, geometry: geom };
-      }
-    }
-    if (best) return best;
-  }
-  return null;
-}
+// N-way intersection and max-cardinality partial overlap live in ./geometry
+// (shared with the unit tests).
 
 // ---------------------------------------------------------------------------
 // Entry point

@@ -18,10 +18,12 @@ const TRAVELMODE: Record<string, string> = { auto: "driving", bicycle: "bicyclin
 export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Props) {
   const [photos, setPhotos] = useState<string[]>([venue.photoName].filter(Boolean) as string[]);
   const [index, setIndex] = useState(0);
+  const [failed, setFailed] = useState<Set<string>>(new Set());
   const [directionPersonId, setDirectionPersonId] = useState<string>(people[0]?.id ?? "");
 
   useEffect(() => {
     setIndex(0);
+    setFailed(new Set());
     setDirectionPersonId(people[0]?.id ?? "");
     fetch("/api/place-details", {
       method: "POST",
@@ -51,14 +53,26 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Pr
         )}
       </div>
 
-      <div className="relative bg-black">
-        {photos.length > 0 && (
+      <div className="relative bg-neutral-900">
+        {photos.length > 0 && photos[index] && !failed.has(photos[index]) && (
           // eslint-disable-next-line @next/next/no-img-element
           <img
+            key={photos[index]}
             src={`/api/place-photo?name=${encodeURIComponent(photos[index])}&w=1024`}
             alt={venue.name}
             className="h-52 w-full object-cover"
+            onError={() => {
+              const name = photos[index];
+              setFailed((prev) => new Set(prev).add(name));
+              const remaining = photos.filter((p, i) => i !== index && !failed.has(p) && p !== name);
+              setIndex(remaining.length > 0 ? photos.indexOf(remaining[0]) : index);
+            }}
           />
+        )}
+        {photos.length > 0 && failed.has(photos[index]) && (
+          <div className="flex h-52 w-full items-center justify-center bg-neutral-800 text-3xl font-bold text-neutral-400">
+            {venue.name.slice(0, 1).toUpperCase()}
+          </div>
         )}
         {photos.length > 1 && (
           <>
