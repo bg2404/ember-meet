@@ -17,21 +17,11 @@ export interface MapPin {
 }
 
 const LIGHT_STYLE: google.maps.MapTypeStyle[] = [
-  { elementType: "geometry", stylers: [{ color: "#f5f5f5" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#f5f5f5" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#9e9e9e" }] },
-  { featureType: "poi", elementType: "labels.text.fill", stylers: [{ color: "#9e9e9e" }] },
   { featureType: "poi.business", stylers: [{ visibility: "off" }] },
   { featureType: "poi.attraction", stylers: [{ visibility: "off" }] },
   { featureType: "poi.government", stylers: [{ visibility: "off" }] },
   { featureType: "poi.school", stylers: [{ visibility: "off" }] },
   { featureType: "poi.medical", stylers: [{ visibility: "off" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#c9e2ff" }] },
-  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#4e6d94" }] },
-  { featureType: "water", elementType: "labels.text.stroke", stylers: [{ color: "#c9e2ff" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#ffffff" }] },
-  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#dadada" }] },
-  { featureType: "road", elementType: "labels.text.fill", stylers: [{ color: "#9ca5b3" }] },
 ];
 
 const DARK_STYLE: google.maps.MapTypeStyle[] = [
