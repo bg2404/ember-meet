@@ -159,6 +159,31 @@ function modelConfig(): { base: string; model: string; key: string } {
   return { base: base.replace(/\/$/, ""), model, key };
 }
 
+/** Strip markdown fences and extract the outer {...} JSON object. */
+function extractJson(content: string): string {
+  let text = content.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(text);
+  if (fenced) text = fenced[1].trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start !== -1 && end !== -1 && end > start) {
+    return text.slice(start, end + 1);
+  }
+  return text;
+}
+
+function parseJsonLenient(content: string): unknown {
+  try {
+    return JSON.parse(content);
+  } catch {
+    try {
+      return JSON.parse(extractJson(content));
+    } catch {
+      return null;
+    }
+  }
+}
+
 function toUsage(raw: unknown): Usage {
   const u = (raw ?? {}) as {
     prompt_tokens?: number;
@@ -215,39 +240,51 @@ export async function chatJson<T>(options: ChatOptions): Promise<ChatResult<T>> 
   messages.push({ role: "system", content: options.system });
   messages.push({ role: "user", content: userContent });
 
-  const res = await fetch(`${cfg.base}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${cfg.key}`,
-    },
-    body: JSON.stringify({
-      model: cfg.model,
-      messages,
-      response_format: { type: "json_object" },
-      reasoning_effort: options.reasoningEffort,
-      max_tokens: options.maxTokens ?? 2048,
-      ...(options.promptCacheKey ? { prompt_cache_key: options.promptCacheKey } : {}),
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Model API failed (${res.status}): ${body.slice(0, 300)}`);
-  }
-  const json = (await res.json()) as {
-    choices?: { message?: { content?: string } }[];
-    usage?: unknown;
+  const callCompletion = async () => {
+    const res = await fetch(`${cfg.base}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${cfg.key}`,
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        response_format: { type: "json_object" },
+        reasoning_effort: options.reasoningEffort,
+        max_tokens: options.maxTokens ?? 2048,
+        ...(options.promptCacheKey ? { prompt_cache_key: options.promptCacheKey } : {}),
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`Model API failed (${res.status}): ${body.slice(0, 300)}`);
+    }
+    return (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+      usage?: unknown;
+    };
   };
-  const content = json.choices?.[0]?.message?.content;
-  if (!content) throw new Error("Model returned no content");
-  let data: T;
-  try {
-    data = JSON.parse(content) as T;
-  } catch {
-    throw new Error("Model returned non-JSON output");
-  }
 
-  const usage = toUsage(json.usage);
+  // Parse strictly first, then leniently (markdown fences / outer-brace
+  // extraction), and retry the completion once if output is still unusable.
+  let json = await callCompletion();
+  const combinedUsage = toUsage(json.usage);
+  let data: T | null = null;
+  for (let attempt = 0; attempt < 2 && data === null; attempt++) {
+    const content = json.choices?.[0]?.message?.content;
+    if (content) data = parseJsonLenient(content) as T | null;
+    if (data === null && attempt === 0) {
+      json = await callCompletion();
+      const retryUsage = toUsage(json.usage);
+      combinedUsage.promptTokens += retryUsage.promptTokens;
+      combinedUsage.completionTokens += retryUsage.completionTokens;
+      combinedUsage.cachedInputTokens += retryUsage.cachedInputTokens;
+    }
+  }
+  if (data === null) throw new Error("Model returned non-JSON output");
+
+  const usage = combinedUsage;
   const costUsd = +costOf(usage).toFixed(6);
 
   if (ledger.spentUsd + costUsd > SPEND_CAP_USD) {

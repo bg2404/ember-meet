@@ -3,32 +3,36 @@ import { intersect, maxCardinalitySubset } from "./geometry";
 import type { IsoGeometry, OriginPolygon, PartialOverlap, Person } from "./types";
 
 // ---------------------------------------------------------------------------
-// Valhalla isochrone fetching: throttled + in-memory cache
+// Valhalla isochrone fetching: 2-concurrency queue, 300ms stagger,
+// in-flight deduplication, in-memory cache
 // ---------------------------------------------------------------------------
 
 const VALHALLA_URL = "https://valhalla1.openstreetmap.de/isochrone";
-const MIN_INTERVAL_MS = 1200; // be polite to the public instance
+const MAX_CONCURRENCY = 2;
+const STAGGER_MS = 300; // minimum gap between request starts (polite to the public instance)
 const MAX_CACHE_ENTRIES = 200;
 
 const cache = new Map<string, IsoGeometry>();
-let lastRequestAt = 0;
-let queue: Promise<unknown> = Promise.resolve();
+const inflight = new Map<string, Promise<IsoGeometry>>();
+let active = 0;
+let lastStartAt = 0;
+const waiters: (() => void)[] = [];
 
-async function throttled<T>(task: () => Promise<T>): Promise<T> {
-  const run = queue.then(async () => {
-    const wait = MIN_INTERVAL_MS - (Date.now() - lastRequestAt);
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    try {
-      return await task();
-    } finally {
-      lastRequestAt = Date.now();
-    }
-  });
-  queue = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+async function runSlot(task: () => Promise<IsoGeometry>): Promise<IsoGeometry> {
+  if (active >= MAX_CONCURRENCY) {
+    await new Promise<void>((resolve) => waiters.push(resolve));
+  }
+  const wait = STAGGER_MS - (Date.now() - lastStartAt);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  active++;
+  lastStartAt = Date.now();
+  try {
+    return await task();
+  } finally {
+    active--;
+    const next = waiters.shift();
+    if (next) next();
+  }
 }
 
 function cacheKey(p: Person): string {
@@ -36,10 +40,13 @@ function cacheKey(p: Person): string {
 }
 
 async function fetchIsochrone(p: Person): Promise<IsoGeometry> {
-  const hit = cache.get(cacheKey(p));
+  const key = cacheKey(p);
+  const hit = cache.get(key);
   if (hit) return hit;
+  const flying = inflight.get(key);
+  if (flying) return flying; // share the in-flight request
 
-  const geometry = await throttled(async () => {
+  const promise = runSlot(async () => {
     const res = await fetch(VALHALLA_URL, {
       method: "POST",
       headers: {
@@ -51,6 +58,10 @@ async function fetchIsochrone(p: Person): Promise<IsoGeometry> {
         costing: p.costing,
         contours: [{ time: p.timeMinutes }],
         polygons: true,
+        // Smooth contours from noisy street networks: faster Valhalla
+        // responses and fewer vertices for Turf intersection.
+        denoise: 0.3,
+        generalize: 35,
       }),
     });
     if (!res.ok) {
@@ -65,11 +76,18 @@ async function fetchIsochrone(p: Person): Promise<IsoGeometry> {
       throw new Error(`Unexpected geometry type for ${p.label}`);
     }
     return feature.geometry as IsoGeometry;
+  }).then((geometry) => {
+    if (cache.size >= MAX_CACHE_ENTRIES) cache.clear();
+    cache.set(key, geometry);
+    return geometry;
   });
 
-  if (cache.size >= MAX_CACHE_ENTRIES) cache.clear();
-  cache.set(cacheKey(p), geometry);
-  return geometry;
+  inflight.set(key, promise);
+  const cleanup = () => {
+    if (inflight.get(key) === promise) inflight.delete(key);
+  };
+  promise.then(cleanup, cleanup);
+  return promise;
 }
 
 // N-way intersection and max-cardinality partial overlap live in ./geometry
@@ -87,16 +105,17 @@ export interface IsochroneComputation {
 }
 
 export async function computeIsochrone(people: Person[]): Promise<IsochroneComputation> {
-  const polygons: OriginPolygon[] = [];
-  for (const p of people) {
-    const geometry = await fetchIsochrone(p);
-    polygons.push({
-      id: p.id,
-      label: p.label,
-      geometry,
-      areaKm2: turf.area(geometry) / 1e6,
-    });
-  }
+  const polygons: OriginPolygon[] = await Promise.all(
+    people.map(async (p) => {
+      const geometry = await fetchIsochrone(p);
+      return {
+        id: p.id,
+        label: p.label,
+        geometry,
+        areaKm2: turf.area(geometry) / 1e6,
+      };
+    }),
+  );
 
   const intersection = intersect(polygons.map((p) => p.geometry));
   if (intersection) {

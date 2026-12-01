@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
       reasoningEffort: "minimal",
       promptCacheKey: "ember-triage-v1",
       cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe },
-      maxTokens: 1024,
+      maxTokens: 2048,
     });
     return {
       scores: result.data.scores ?? [],
@@ -150,17 +150,17 @@ export async function POST(req: NextRequest) {
         vibe ? `vibe=${vibe}` : "vibe=(none)",
         "Stage 1 scores (placeId: score, oneLine):",
         ...ranked.map((s) => `${s.placeId}: ${s.score} — ${s.oneLine}`),
-        "Finalists:",
+        "Finalists (Stage 1 visual notes included in the scores above):",
         ...finalists.map((s) => {
           const v = byId.get(s.placeId)!;
-          return `${s.placeId} ${venueText(v)} [photo attached: ${photos.has(s.placeId) ? "yes" : "no"}]`;
+          return `${s.placeId} ${venueText(v)}`;
         }),
       ].join("\n"),
-      imagesBase64: finalists.map((s) => photos.get(s.placeId)).filter((x): x is string => Boolean(x)),
+      // Stage 2 reads Stage 1's visual notes; photos are not re-sent.
       reasoningEffort: "medium",
       promptCacheKey: "ember-triage-v1",
       cacheKeyPayload: { finalists: finalists.map((s) => s.placeId), vibe },
-      maxTokens: 1024,
+      maxTokens: 3500,
     });
 
     const totalCost = +(stage1.reduce((a, s) => a + s.costUsd, 0) + stage2.costUsd).toFixed(6);
