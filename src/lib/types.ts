@@ -25,6 +25,12 @@ export interface PartialOverlap {
   areaKm2: number;
 }
 
+export interface AutocompleteSuggestion {
+  placeId: string;
+  label: string;
+  name: string;
+}
+
 export interface IsochroneResponse {
   polygons: OriginPolygon[];
   intersection: IsoGeometry | null;

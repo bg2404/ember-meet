@@ -1,0 +1,259 @@
+import "server-only";
+import * as turf from "@turf/turf";
+import type { Costing, IsoGeometry } from "./types";
+
+// ---------------------------------------------------------------------------
+// Server-only Google Places API (New) helpers. The key never leaves the server.
+// ---------------------------------------------------------------------------
+
+const PLACES_BASE = "https://places.googleapis.com/v1";
+const VALHALLA_BASE = "https://valhalla1.openstreetmap.de";
+
+export interface PlaceResult {
+  placeId: string;
+  name: string;
+  formattedAddress?: string;
+  lat: number;
+  lng: number;
+  rating?: number;
+  userRatingCount?: number;
+  types?: string[];
+  photoName?: string;
+  priceLevel?: string;
+}
+
+function apiKey(): string {
+  const key = process.env.GOOGLE_MAPS_API_KEY;
+  if (!key) throw new Error("GOOGLE_MAPS_API_KEY is not configured on the server");
+  return key;
+}
+
+async function placesPost(path: string, fieldMask: string, body: unknown): Promise<unknown> {
+  const res = await fetch(`${PLACES_BASE}/${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": apiKey(),
+      "X-Goog-FieldMask": fieldMask,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`Places API ${path} failed (${res.status})`);
+  }
+  return res.json();
+}
+
+interface PlacesApiPlace {
+  id: string;
+  displayName?: { text?: string };
+  formattedAddress?: string;
+  rating?: number;
+  userRatingCount?: number;
+  types?: string[];
+  priceLevel?: string;
+  location?: { latitude?: number; longitude?: number };
+  photos?: { name?: string }[];
+}
+
+function toPlace(p: PlacesApiPlace): PlaceResult | null {
+  const lat = p.location?.latitude;
+  const lng = p.location?.longitude;
+  if (!p.id || !lat || !lng || !p.displayName?.text) return null;
+  return {
+    placeId: p.id,
+    name: p.displayName.text,
+    formattedAddress: p.formattedAddress,
+    lat,
+    lng,
+    rating: p.rating,
+    userRatingCount: p.userRatingCount,
+    types: p.types,
+    priceLevel: p.priceLevel,
+    photoName: p.photos?.[0]?.name,
+  };
+}
+
+const PLACE_FIELDS =
+  "places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.types,places.priceLevel,places.location,places.photos";
+
+/** Text search biased to a circle around the polygon centroid. */
+export async function searchPlaces(textQuery: string, geometry: IsoGeometry, maxResults = 40): Promise<PlaceResult[]> {
+  const centroid = turf.centroid(geometry);
+  const [lng, lat] = centroid.geometry.coordinates;
+  const bbox = turf.bbox(geometry);
+  const radius = Math.min(20000, Math.max(500, turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[3]], { units: "kilometers" }) * 500));
+  const data = (await placesPost("places:searchText", PLACE_FIELDS, {
+    textQuery,
+    locationBias: { circle: { center: { latitude: lat, longitude: lng }, radius } },
+    maxResultCount: Math.min(maxResults, 60),
+  })) as { places?: PlacesApiPlace[] };
+  return (data.places ?? []).map(toPlace).filter((p): p is PlaceResult => p !== null);
+}
+
+/** Strict point-in-polygon filter. */
+export function filterByPolygon(places: PlaceResult[], geometry: IsoGeometry): PlaceResult[] {
+  return places.filter((p) =>
+    turf.booleanPointInPolygon(turf.point([p.lng, p.lat]), geometry),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Valhalla sources_to_targets matrix (grouped by costing)
+// ---------------------------------------------------------------------------
+
+export interface PersonMinutes {
+  personId: string;
+  minutes: number | null;
+}
+
+/** One Valhalla matrix call. Sources = people, targets = places. */
+async function matrixOnce(
+  sources: { lat: number; lng: number }[],
+  targets: { lat: number; lng: number }[],
+  costing: Costing,
+): Promise<(number | null)[][]> {
+  const res = await fetch(`${VALHALLA_BASE}/sources_to_targets`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "User-Agent": "EmberMeet/0.1 (+https://embermeet.local)",
+    },
+    body: JSON.stringify({
+      sources: sources.map((s) => ({ lat: s.lat, lon: s.lng })),
+      targets: targets.map((t) => ({ lat: t.lat, lon: t.lng })),
+      costing,
+      units: "kilometers",
+    }),
+  });
+  if (!res.ok) throw new Error(`Valhalla matrix failed (${res.status})`);
+  const data = (await res.json()) as {
+    sources_to_targets?: { time?: number }[][]; // time is in seconds
+  };
+  return sources.map((_, i) =>
+    targets.map((_, j) => {
+      const seconds = data.sources_to_targets?.[i]?.[j]?.time;
+      return seconds != null ? seconds / 60 : null;
+    }),
+  );
+}
+
+/**
+ * Exact per-person routed minutes to each place. Groups people by costing
+ * since Valhalla matrices are single-costing per request.
+ */
+export async function perPersonMinutes(
+  people: { id: string; lat: number; lng: number; costing: Costing }[],
+  places: PlaceResult[],
+): Promise<Map<string, PersonMinutes[]>> {
+  const byCosting = new Map<Costing, { id: string; lat: number; lng: number; costing: Costing }[]>();
+  for (const p of people) {
+    const group = byCosting.get(p.costing) ?? [];
+    group.push(p);
+    byCosting.set(p.costing, group);
+  }
+  const minutesPerPlace = new Map<string, PersonMinutes[]>(
+    places.map((pl) => [pl.placeId, people.map((p) => ({ personId: p.id, minutes: null }))]),
+  );
+  for (const [costing, group] of byCosting) {
+    const matrix = await matrixOnce(group, places, costing);
+    group.forEach((person, i) => {
+      places.forEach((place, j) => {
+        const slot = minutesPerPlace.get(place.placeId)!.find((m) => m.personId === person.id)!;
+        slot.minutes = matrix[i]?.[j] ?? null;
+      });
+    });
+  }
+  return minutesPerPlace;
+}
+
+// ---------------------------------------------------------------------------
+// Autocomplete & details
+// ---------------------------------------------------------------------------
+
+export interface AutocompleteSuggestion {
+  placeId: string;
+  label: string;
+  name: string;
+}
+
+export async function autocomplete(input: string, sessionToken?: string): Promise<AutocompleteSuggestion[]> {
+  const data = (await placesPost(
+    "places:autocomplete",
+    "suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat",
+    { input, sessionToken, includedRegionCodes: ["US"], languageCode: "en" },
+  )) as {
+    suggestions?: {
+      placePrediction?: {
+        placeId?: string;
+        text?: { text?: string };
+        structuredFormat?: { mainText?: { text?: string } };
+      };
+    }[];
+  };
+  return (data.suggestions ?? [])
+    .map((s) => {
+      const pred = s.placePrediction;
+      if (!pred?.placeId || !pred.text?.text) return null;
+      return {
+        placeId: pred.placeId,
+        label: pred.text.text,
+        name: pred.structuredFormat?.mainText?.text ?? pred.text.text,
+      };
+    })
+    .filter((s): s is AutocompleteSuggestion => s !== null);
+}
+
+export async function placeDetails(placeId: string): Promise<{ name: string; lat: number; lng: number; formattedAddress?: string } | null> {
+  const res = await fetch(`${PLACES_BASE}/places/${encodeURIComponent(placeId)}`, {
+    headers: {
+      "X-Goog-Api-Key": apiKey(),
+      "X-Goog-FieldMask": "displayName,formattedAddress,location",
+    },
+  });
+  if (!res.ok) throw new Error(`Place details failed (${res.status})`);
+  const data = (await res.json()) as PlacesApiPlace;
+  const name = data.displayName?.text;
+  const lat = data.location?.latitude;
+  const lng = data.location?.longitude;
+  if (!name || !lat || !lng) return null;
+  return { name, lat, lng, formattedAddress: data.formattedAddress };
+}
+
+// ---------------------------------------------------------------------------
+// Photo media (SSRF-safe: strict name regex, Google-host redirect allowlist)
+// ---------------------------------------------------------------------------
+
+const PHOTO_NAME_RE = /^places\/[A-Za-z0-9_-]+\/photos\/[A-Za-z0-9_-]+$/;
+
+export function isValidPhotoName(name: string): boolean {
+  return PHOTO_NAME_RE.test(name);
+}
+
+const ALLOWED_PHOTO_HOSTS = ["googleusercontent.com", "places.googleapis.com"];
+
+export async function fetchPhoto(name: string, maxWidthPx: number, maxBytes: number): Promise<{ bytes: Buffer; contentType: string }> {
+  if (!isValidPhotoName(name)) throw new Error("Invalid photo name");
+  const url = `${PLACES_BASE}/${name}/media?maxWidthPx=${maxWidthPx}&maxHeightPx=${maxWidthPx}`;
+  let res = await fetch(url, {
+    headers: { "X-Goog-Api-Key": apiKey() },
+    redirect: "manual",
+  });
+  if (res.status >= 300 && res.status < 400) {
+    const location = res.headers.get("location");
+    if (!location) throw new Error("Photo redirect missing location");
+    const parsed = new URL(location);
+    if (!ALLOWED_PHOTO_HOSTS.some((h) => parsed.hostname === h || parsed.hostname.endsWith(`.${h}`))) {
+      throw new Error("Photo redirect to unexpected host");
+    }
+    res = await fetch(location);
+  }
+  if (!res.ok) throw new Error(`Photo fetch failed (${res.status})`);
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.startsWith("image/")) throw new Error("Photo is not an image");
+  const length = Number(res.headers.get("content-length") ?? "0");
+  if (length > maxBytes) throw new Error("Photo exceeds size cap");
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > maxBytes) throw new Error("Photo exceeds size cap");
+  return { bytes, contentType };
+}

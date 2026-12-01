@@ -1,0 +1,166 @@
+import { NextRequest, NextResponse } from "next/server";
+import { chatJson, spendStatus } from "@/lib/llm";
+import { STAGE1_BATCH_SIZE, STAGE2_FINALIST_COUNT, VENUE_RUBRIC } from "@/lib/rubric";
+import { fetchPhoto } from "@/lib/places";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export interface AnalyzeVenue {
+  placeId: string;
+  name: string;
+  types?: string[];
+  rating?: number;
+  userRatingCount?: number;
+  priceLevel?: string;
+  photoName?: string;
+  travelMinutes: { personId: string; label: string; minutes: number | null }[];
+}
+
+interface BatchScore {
+  placeId: string;
+  score: number;
+  equity: number;
+  quality: number;
+  photo: number;
+  vibe: number;
+  price: number;
+  oneLine: string;
+}
+
+const STAGE1_SYSTEM = `You are a Stage 1 venue batch scorer for EmberMeet. Score the 5 venues in the user message with the developer rubric. Output strict JSON only: {"scores":[...]} in the same order.`;
+
+const STAGE2_SYSTEM = `You are the Stage 2 EmberMeet synthesiser. From the user message, pick the single best venue of the 4 finalists using the developer rubric and return strict JSON only: {"winner":{...},"backups":[...],"summary":"..."}. Backups sorted by descending score.`;
+
+function venueText(v: AnalyzeVenue): string {
+  const worst = v.travelMinutes
+    .filter((t) => t.minutes != null)
+    .sort((a, b) => (b.minutes ?? 0) - (a.minutes ?? 0))[0];
+  return [
+    `placeId=${v.placeId} name="${v.name}"`,
+    `types=${v.types?.join(",") ?? "unknown"} priceLevel=${v.priceLevel ?? "unknown"}`,
+    `rating=${v.rating ?? "unknown"} reviews=${v.userRatingCount ?? "unknown"}`,
+    `travelMinutes=${v.travelMinutes.map((t) => `${t.label}:${t.minutes ?? "none"}`).join(", ")}`,
+    worst ? `worstTrip=${worst.label} ${worst.minutes}min` : "no travel data",
+  ].join(" | ");
+}
+
+async function photoBase64(v: AnalyzeVenue): Promise<string | null> {
+  if (!v.photoName) return null;
+  try {
+    const { bytes } = await fetchPhoto(v.photoName, 512, 2 * 1024 * 1024);
+    return bytes.toString("base64");
+  } catch {
+    return null;
+  }
+}
+
+function batches<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+export async function POST(req: NextRequest) {
+  let body: { venues?: unknown; vibe?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  const venues = body.venues as AnalyzeVenue[] | undefined;
+  const vibe = typeof body.vibe === "string" ? body.vibe : undefined;
+  if (!Array.isArray(venues) || venues.length === 0 || venues.length > 40) {
+    return NextResponse.json({ error: "Provide 1–40 venues to rank" }, { status: 400 });
+  }
+  for (const v of venues) {
+    if (typeof v.placeId !== "string" || typeof v.name !== "string" || !Array.isArray(v.travelMinutes)) {
+      return NextResponse.json({ error: "Each venue needs placeId, name, travelMinutes" }, { status: 400 });
+    }
+  }
+
+  const spend = spendStatus();
+  if (spend.spentUsd >= spend.capUsd) {
+    return NextResponse.json(
+      { error: `Spend cap reached ($${spend.spentUsd.toFixed(2)} of $${spend.capUsd})` },
+      { status: 429 },
+    );
+  }
+
+  const photos = new Map<string, string>();
+  await Promise.all(
+    venues.map(async (v) => {
+      const img = await photoBase64(v);
+      if (img) photos.set(v.placeId, img);
+    }),
+  );
+
+  try {
+    // Stage 1: parallel 5-place batches at minimal effort, photos in user role.
+    const stage1 = await Promise.all(
+      batches(venues, STAGE1_BATCH_SIZE).map(async (batch, i) => {
+        const result = await chatJson<{ scores: BatchScore[] }>({
+          route: "/api/analyze:stage1",
+          developer: VENUE_RUBRIC,
+          system: STAGE1_SYSTEM,
+          user: [
+            vibe ? `vibe=${vibe}` : "vibe=(none)",
+            ...batch.map((v, j) => `${j + 1}. ${venueText(v)}${photos.has(v.placeId) ? " [photo attached]" : ""}`),
+          ].join("\n"),
+          imagesBase64: batch.map((v) => photos.get(v.placeId)).filter((x): x is string => Boolean(x)),
+          reasoningEffort: "minimal",
+          cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe },
+          maxTokens: 1024,
+        });
+        return { scores: result.data.scores ?? [], costUsd: result.costUsd, cached: result.cached, batch: i };
+      }),
+    );
+    const allScores = stage1.flatMap((s) => s.scores);
+    const byId = new Map(venues.map((v) => [v.placeId, v]));
+    const ranked = [...allScores]
+      .sort((a, b) => b.score - a.score)
+      .filter((s) => byId.has(s.placeId));
+    const finalists = ranked.slice(0, STAGE2_FINALIST_COUNT);
+
+    // Stage 2: medium-effort synthesis on the top 4 only.
+    const stage2 = await chatJson<{
+      winner: { placeId: string; name: string; score: number; why: string };
+      backups: { placeId: string; name: string; score: number; why: string }[];
+      summary: string;
+    }>({
+      route: "/api/analyze:stage2",
+      developer: VENUE_RUBRIC,
+      system: STAGE2_SYSTEM,
+      user: [
+        vibe ? `vibe=${vibe}` : "vibe=(none)",
+        "Stage 1 scores (placeId: score, oneLine):",
+        ...ranked.map((s) => `${s.placeId}: ${s.score} — ${s.oneLine}`),
+        "Finalists:",
+        ...finalists.map((s) => {
+          const v = byId.get(s.placeId)!;
+          return `${s.placeId} ${venueText(v)} [photo attached: ${photos.has(s.placeId) ? "yes" : "no"}]`;
+        }),
+      ].join("\n"),
+      imagesBase64: finalists.map((s) => photos.get(s.placeId)).filter((x): x is string => Boolean(x)),
+      reasoningEffort: "medium",
+      cacheKeyPayload: { finalists: finalists.map((s) => s.placeId), vibe },
+      maxTokens: 1024,
+    });
+
+    const totalCost = +(stage1.reduce((a, s) => a + s.costUsd, 0) + stage2.costUsd).toFixed(6);
+    return NextResponse.json({
+      winner: stage2.data.winner,
+      backups: stage2.data.backups ?? [],
+      summary: stage2.data.summary,
+      stage1Scores: ranked,
+      costUsd: totalCost,
+      spend: spendStatus(),
+      cached: stage1.every((s) => s.cached) && stage2.cached,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Ranking failed" },
+      { status: 502 },
+    );
+  }
+}
