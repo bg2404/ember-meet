@@ -359,7 +359,8 @@ export default function Page() {
       .map((placeId, i) => {
         const v = venues.find((x) => x.placeId === placeId);
         if (!v) return null;
-        return { placeId, lat: v.lat, lng: v.lng, rank: i + 1, name: v.name, isWinner: placeId === winnerId };
+        const score = analyze?.stage1Scores.find((s) => s.placeId === placeId)?.score ?? 0;
+        return { placeId, lat: v.lat, lng: v.lng, rank: i + 1, name: v.name, score, isWinner: placeId === winnerId };
       })
       .filter((p): p is NonNullable<typeof p> => p !== null);
   }, [venues, analyze]);
