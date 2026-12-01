@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { importLibrary, setOptions } from "@googlemaps/js-api-loader";
 import type { IsoGeometry, OriginPolygon, Person } from "@/lib/types";
 
@@ -152,6 +152,184 @@ const sig = (value: unknown) => {
   const s = JSON.stringify(value);
   return `${s.length}:${s}`;
 };
+
+function geometryToCoords(geometry: IsoGeometry): number[][] {
+  const out: number[][] = [];
+  const walk = (rings: number[][][]) => rings.forEach((ring) => ring.forEach((c) => out.push(c)));
+  if (geometry.type === "Polygon") walk(geometry.coordinates);
+  else geometry.coordinates.forEach(walk);
+  return out;
+}
+
+interface FallbackMapProps {
+  people: Person[];
+  polygons: OriginPolygon[];
+  intersection: IsoGeometry | null;
+  partial: IsoGeometry | null;
+  mode: MapMode;
+  pins: MapPin[];
+  hoveredPinId: string | null;
+  selectedPinId: string | null;
+  onPinClick: (placeId: string) => void;
+}
+
+/**
+ * Zero-key interactive SVG geo-map: projects (lng, lat) into a 1000×700
+ * viewBox over the bbox of people + polygons + pins (with padding), drawing
+ * isochrones, the emerald Fair Zone, person badges and clickable venue pills.
+ */
+function SvgFallbackMap({
+  people,
+  polygons,
+  intersection,
+  partial,
+  mode,
+  pins,
+  hoveredPinId,
+  selectedPinId,
+  onPinClick,
+}: FallbackMapProps) {
+  const dark = mode === "dark" || mode === "satellite";
+  const [localHoverId, setLocalHoverId] = useState<string | null>(null);
+
+  const model = useMemo(() => {
+    const coords: number[][] = [];
+    people.forEach((p) => coords.push([p.lng, p.lat]));
+    polygons.forEach((poly) => coords.push(...geometryToCoords(poly.geometry)));
+    if (intersection) coords.push(...geometryToCoords(intersection));
+    if (partial) coords.push(...geometryToCoords(partial));
+    pins.forEach((pin) => coords.push([pin.lng, pin.lat]));
+    if (coords.length === 0) coords.push([-80.35, 25.6], [-80.05, 26.15]);
+
+    let minLng = Math.min(...coords.map((c) => c[0]));
+    let maxLng = Math.max(...coords.map((c) => c[0]));
+    let minLat = Math.min(...coords.map((c) => c[1]));
+    let maxLat = Math.max(...coords.map((c) => c[1]));
+    const padLng = (maxLng - minLng) * 0.12 || 0.05;
+    const padLat = (maxLat - minLat) * 0.12 || 0.05;
+    minLng -= padLng; maxLng += padLng; minLat -= padLat; maxLat += padLat;
+
+    const project = ([lng, lat]: number[]): [number, number] => [
+      ((lng - minLng) / (maxLng - minLng)) * 1000,
+      ((maxLat - lat) / (maxLat - minLat)) * 700,
+    ];
+    const pathForRing = (ring: number[][]): string =>
+      ring.map((c, i) => `${i === 0 ? "M" : "L"}${project(c).join(",")}`).join(" ") + " Z";
+    const pathsForGeometry = (geometry: IsoGeometry): string[] =>
+      geometry.type === "Polygon"
+        ? [geometry.coordinates.map(pathForRing).join(" ")]
+        : geometry.coordinates.map((rings) => rings.map(pathForRing).join(" "));
+
+    const polyPaths = polygons.map((poly, index) => ({
+      color: PERSON_COLORS[index % PERSON_COLORS.length] ?? "#888",
+      paths: pathsForGeometry(poly.geometry),
+    }));
+    const fairZone = intersection ?? partial;
+    const fairPaths = fairZone ? pathsForGeometry(fairZone) : [];
+    return { project, polyPaths, fairPaths };
+  }, [people, polygons, intersection, partial, pins]);
+
+  const fairColor = dark ? "#34d399" : "#059669";
+  const gridStroke = dark ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.08)";
+
+  return (
+    <div data-testid="ember-map" className="absolute inset-0 h-full w-full overflow-hidden">
+      <svg
+        viewBox="0 0 1000 700"
+        preserveAspectRatio="xMidYMid meet"
+        className="h-full w-full"
+        role="img"
+        aria-label="Demo reachability map (SVG fallback)"
+      >
+        <rect x="0" y="0" width="1000" height="700" fill={dark ? "#0f172a" : "#eef3f7"} />
+        {Array.from({ length: 11 }, (_, i) => (
+          <line key={`v${i}`} x1={i * 100} y1="0" x2={i * 100} y2="700" stroke={gridStroke} strokeWidth="1" />
+        ))}
+        {Array.from({ length: 8 }, (_, i) => (
+          <line key={`h${i}`} x1="0" y1={i * 100} x2="1000" y2={i * 100} stroke={gridStroke} strokeWidth="1" />
+        ))}
+        {model.polyPaths.map((entry, i) =>
+          entry.paths.map((d, j) => (
+            <path
+              key={`poly-${i}-${j}`}
+              d={d}
+              fill={entry.color}
+              fillOpacity="0.12"
+              fillRule="evenodd"
+              stroke={entry.color}
+              strokeWidth="1.5"
+              strokeOpacity="0.75"
+            />
+          )),
+        )}
+        {model.fairPaths.map((d, i) => (
+          <path
+            key={`fair-${i}`}
+            d={d}
+            fill={fairColor}
+            fillOpacity="0.18"
+            fillRule="evenodd"
+            stroke={fairColor}
+            strokeWidth="2.5"
+          />
+        ))}
+        {people.map((person, index) => {
+          const color = PERSON_COLORS[index % PERSON_COLORS.length] ?? "#888";
+          const [x, y] = model.project([person.lng, person.lat]);
+          const label = person.name ? `${person.name} · ${person.label}` : person.label;
+          const display = label.length > 24 ? `${label.slice(0, 23)}…` : label;
+          const tagWidth = Math.max(34, Math.ceil(display.length * 6.2) + 12);
+          return (
+            <g key={person.id} transform={`translate(${x},${y})`}>
+              <title>{`${person.label} · ${person.timeMinutes} min by ${person.costing}`}</title>
+              <circle cx="0" cy="0" r="14" fill={color} stroke="#fff" strokeWidth="2.5" />
+              <text x="0" y="5" textAnchor="middle" fontFamily="Arial,sans-serif" fontSize="16" fontWeight="bold" fill="#fff">
+                {String.fromCharCode(65 + index)}
+              </text>
+              <rect x={-tagWidth / 2} y="18" width={tagWidth} height="15" rx="4" fill="#fff" stroke={color} strokeWidth="1.2" />
+              <text x="0" y="29" textAnchor="middle" fontFamily="Arial,sans-serif" fontSize="9" fontWeight="bold" fill="#333">
+                {display}
+              </text>
+            </g>
+          );
+        })}
+        {pins.map((pin) => {
+          const [x, y] = model.project([pin.lng, pin.lat]);
+          const active = pin.placeId === hoveredPinId || pin.placeId === selectedPinId || pin.placeId === localHoverId;
+          const showName = (pin.isWinner || active) && pin.name.length > 0;
+          const shortName = pin.name.length > 20 ? `${pin.name.slice(0, 19)}…` : pin.name;
+          const text = showName ? `✦ ${Math.round(pin.score)}  ${shortName}` : `${pin.isWinner ? "✦ " : ""}${Math.round(pin.score)}`;
+          const fontSize = active ? 15 : 13;
+          const height = active ? 32 : pin.isWinner ? 26 : 22;
+          const fill = active ? "#ea580c" : pin.isWinner ? "#188038" : "#ffffff";
+          const textFill = active || pin.isWinner ? "#ffffff" : "#333333";
+          const stroke = active ? "#c2410c" : pin.isWinner ? "#188038" : "#9aa0a6";
+          const width = showName ? Math.ceil(text.length * fontSize * 0.58) + 24 : active ? 60 : pin.isWinner ? 52 : 42;
+          return (
+            <g
+              key={pin.placeId}
+              transform={`translate(${x},${y})`}
+              onClick={() => onPinClick(pin.placeId)}
+              onMouseEnter={() => setLocalHoverId(pin.placeId)}
+              onMouseLeave={() => setLocalHoverId(null)}
+              style={{ cursor: "pointer" }}
+            >
+              <title>{pin.name}</title>
+              <rect x={-width / 2} y={-height} width={width} height={height} rx={height / 2} fill={fill} stroke={stroke} strokeWidth="1.5" />
+              <text x="0" y={-height / 2 + 5} textAnchor="middle" fontFamily="Arial,sans-serif" fontSize={fontSize} fontWeight="bold" fill={textFill}>
+                {text}
+              </text>
+              <path d={`M -4 0 L 4 0 L 0 6 Z`} fill={stroke} />
+            </g>
+          );
+        })}
+      </svg>
+      <div className="absolute right-3 bottom-3 rounded-full bg-black/60 px-3 py-1.5 text-xs text-white backdrop-blur">
+        Demo map · add NEXT_PUBLIC_GOOGLE_MAPS_API_KEY for Google Maps
+      </div>
+    </div>
+  );
+}
 
 export function EmberMap({
   people,
@@ -345,6 +523,22 @@ export function EmberMap({
     map.panTo({ lat: pin.lat, lng: pin.lng });
     map.setZoom(Math.max(map.getZoom() ?? 12, 13));
   }, [selectedPinId, pins, mapReady]);
+
+  if (!process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY) {
+    return (
+      <SvgFallbackMap
+        people={people}
+        polygons={polygons}
+        intersection={intersection}
+        partial={partial}
+        mode={mode}
+        pins={pins}
+        hoveredPinId={hoveredPinId}
+        selectedPinId={selectedPinId}
+        onPinClick={onPinClick}
+      />
+    );
+  }
 
   return <div ref={containerRef} data-testid="ember-map" className="absolute inset-0 h-full w-full" />;
 }

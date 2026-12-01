@@ -11,7 +11,7 @@ EmberMeet finds the one South Florida spot everyone can actually reach. Add 1–
 
 - **Multi-person travel-time reachability** — Valhalla parallel isochrones (2-concurrency queue, 300 ms stagger, in-flight dedupe, in-memory cache), Walk / Bike / Drive costings (`pedestrian` / `bicycle` / `auto`), 5–45 min budgets. Turf.js N-way Fair Zone intersection plus automatic max-cardinality partial overlap when no common area exists.
 - **Presets** — 5 curated South Florida presets (`Date night`, `Mixed commute`, `Suburb brunch`, `North coast`, `South FL crew`) plus custom & AI-invented presets persisted in `localStorage`, with inline delete.
-- **Server-only Google Places API (New)** — rectangle-restricted text search, South Florida–biased autocomplete (circle bias around Miami, `includedRegionCodes: ["US"]`), SSRF-safe photo proxy (strict `places/.../photos/...` name regex, Google-host redirect allowlist) with a 30-min byte cache, and exact Valhalla `/sources_to_targets` routed travel minutes (with distance pre-filter and empty-target guards).
+- **Server-only Google Places API (New) + zero-key fallback** — rectangle-restricted text search, South Florida–biased autocomplete (circle bias around Miami, `includedRegionCodes: ["US"]`), SSRF-safe photo proxy (strict `places/.../photos/...` name regex, Google-host redirect allowlist) with a 30-min byte cache, and exact Valhalla `/sources_to_targets` routed travel minutes (with distance pre-filter and empty-target guards). With no `GOOGLE_MAPS_API_KEY`, `searchPlaces`/`autocomplete`/`placeDetails` transparently serve a curated ~28-venue South Florida dataset whose real coordinates still drive live Valhalla + `muse-ember-1.0` ranking; when the key is set, live Google behavior is 100% identical to before.
 - **Two-stage `muse-ember-1.0` vision & review pipeline**
   - Stage 1: 5-venue parallel batches at `minimal` reasoning, 512 px photos + review snippets, returning `matchedTags` per venue.
   - Stage 2: top-4 synthesis at `medium` reasoning, picking a single winner with backups.
@@ -24,7 +24,7 @@ EmberMeet finds the one South Florida spot everyone can actually reach. Add 1–
 ```
 Browser (Next.js App Router, React 19, Tailwind v4)
   ├─ src/app/page.tsx          — UI shell: presets, People & Vibe editor, plan bar, results
-  ├─ src/components/EmberMap.tsx   — Google Maps (raster): isochrone polygons, Fair Zone, venue pins
+  ├─ src/components/EmberMap.tsx   — Google Maps (raster) when keyed, else interactive SVG geo-map: isochrones, Fair Zone, venue pins
   ├─ src/components/DetailSheet.tsx — full-bleed venue detail sheet
   ├─ src/components/Receipt.tsx     — dev receipt pill (localhost / ?dev=1)
   └─ src/app/icon.svg               — custom SVG favicon (dark badge, reach rings, ember pin)
@@ -41,7 +41,7 @@ Server routes (Node.js runtime, force-dynamic)
 
 Libraries (pure, unit-tested where noted)
   ├─ src/lib/geometry.ts/.test.ts — Turf N-way intersection + max-cardinality subset (10 tests)
-  ├─ src/lib/places.ts/.test.ts   — Places + Valhalla matrix + photo proxy (4 tests)
+  ├─ src/lib/places.ts/.test.ts   — Places + Valhalla matrix + photo proxy + zero-key fallback (8 tests)
   ├─ src/lib/pricing.ts/.test.ts  — muse-ember-1.0 rates, $10 cap, 200K token guard (7 tests)
   ├─ src/lib/presets.ts/.test.ts  — curated presets (2 tests)
   ├─ src/lib/llm.ts               — server-only OpenAI-compatible client, $10 ledger, disk cache
@@ -56,11 +56,13 @@ Copy `.env.example` to `.env.local` (gitignored) and fill in:
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Yes | Browser Google Maps JS key |
-| `GOOGLE_MAPS_API_KEY` | Yes | Server-only Places (New) key |
-| `MODEL_API_KEY` | Yes | Meta Model API key for `muse-ember-1.0` |
+| `MODEL_API_KEY` | **Yes — the only required key** | Meta Model API key for `muse-ember-1.0` |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | No | Browser Google Maps JS key (unlocks live Maps tiles) |
+| `GOOGLE_MAPS_API_KEY` | No | Server-only Places (New) key (unlocks live Places search + photos) |
 | `MODEL_API_BASE` | No | Default `https://api.meta.ai/v1` |
 | `EMBER_MODEL` | No | Default `muse-ember-1.0` |
+
+**Only `MODEL_API_KEY` is required to run locally.** With zero Google keys, anyone cloning the repo gets a 100% working South Florida experience out of the box: a curated dataset of ~28 real South Florida venues ([`src/lib/fallback-venues.ts`](src/lib/fallback-venues.ts)) powers Places search, autocomplete, and place details (real coordinates still flow to live Valhalla routing and `muse-ember-1.0` ranking), and [`EmberMap`](src/components/EmberMap.tsx) renders a sleek interactive SVG geo-map instead of Google Maps tiles. Adding `GOOGLE_MAPS_API_KEY` & `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` unlocks live Google Maps tiles, live Places search, and venue photos — with 100% identical live behavior to before.
 
 See [`.env.example`](.env.example).
 
@@ -73,7 +75,7 @@ npm run dev                  # http://localhost:3000
 ```
 
 ```sh
-npm test            # 23 Vitest unit tests (geometry, places, pricing, presets)
+npm test            # 27 Vitest unit tests (geometry, places, pricing, presets)
 npm run typecheck   # tsc --noEmit
 npm run build       # next build
 npm run lint        # eslint

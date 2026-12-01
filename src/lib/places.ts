@@ -1,6 +1,12 @@
 import "server-only";
 import * as turf from "@turf/turf";
+import { FALLBACK_NEIGHBORHOODS, FALLBACK_VENUES } from "./fallback-venues";
 import type { Costing, IsoGeometry } from "./types";
+
+/** True when a server-side Google Places key is configured. */
+export function hasPlacesKey(): boolean {
+  return Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim());
+}
 
 // ---------------------------------------------------------------------------
 // Server-only Google Places API (New) helpers. The key never leaves the server.
@@ -127,8 +133,53 @@ function toPlace(p: PlacesApiPlace): PlaceResult | null {
 const PLACE_FIELDS =
   "places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.types,places.priceLevel,places.location,places.photos,places.reviews.authorAttribution,places.reviews.text,places.reviews.rating";
 
+function keywordScore(textQuery: string, venue: (typeof FALLBACK_VENUES)[number]): number {
+  const terms = textQuery.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (terms.length === 0) return 0;
+  const haystack = [venue.name, venue.formattedAddress, ...venue.types].join(" ").toLowerCase();
+  return terms.filter((t) => haystack.includes(t)).length;
+}
+
+/**
+ * Zero-key fallback search: returns curated South Florida venues inside the
+ * geometry bbox (or all fallback venues when none fall inside, so the
+ * caller's strict `filterByPolygon` over the live Valhalla intersection
+ * still decides), lightly sorted by keyword match against `textQuery`.
+ * Real coordinates still flow to Valhalla `/sources_to_targets` and the
+ * live `muse-ember-1.0` ranking downstream.
+ */
+function fallbackSearch(textQuery: string, geometry: IsoGeometry, maxResults: number): PlaceResult[] {
+  const bbox = turf.bbox(geometry);
+  const [minLng, minLat, maxLng, maxLat] = bbox;
+  const inside = FALLBACK_VENUES.filter(
+    (v) => v.lng >= minLng && v.lng <= maxLng && v.lat >= minLat && v.lat <= maxLat,
+  );
+  const pool = inside.length > 0 ? inside : FALLBACK_VENUES;
+  return pool
+    .map((v) => ({
+      venue: v,
+      result: {
+        placeId: v.placeId,
+        name: v.name,
+        formattedAddress: v.formattedAddress,
+        lat: v.lat,
+        lng: v.lng,
+        rating: v.rating,
+        userRatingCount: v.userRatingCount,
+        types: v.types,
+        priceLevel: v.priceLevel,
+        reviews: v.reviews,
+      } as PlaceResult,
+      score: keywordScore(textQuery, v),
+    }))
+    .sort((a, b) => b.score - a.score || (b.result.rating ?? 0) - (a.result.rating ?? 0))
+    .slice(0, maxResults)
+    .map((entry) => entry.result);
+}
+
 /** Text search restricted to the polygon bbox (10-min cache). */
 export async function searchPlaces(textQuery: string, geometry: IsoGeometry, maxResults = 20): Promise<PlaceResult[]> {
+  if (!hasPlacesKey()) return fallbackSearch(textQuery, geometry, maxResults);
   const bbox = turf.bbox(geometry);
   const key = `search:${textQuery}|${bbox.map((n) => n.toFixed(4)).join(",")}|${maxResults}`;
   const hit = ttlGet(searchCache, key);
@@ -262,6 +313,12 @@ export interface AutocompleteSuggestion {
 }
 
 export async function autocomplete(input: string, sessionToken?: string): Promise<AutocompleteSuggestion[]> {
+  if (!hasPlacesKey()) {
+    const needle = input.trim().toLowerCase();
+    return FALLBACK_NEIGHBORHOODS.filter((n) => n.name.toLowerCase().includes(needle) || n.label.toLowerCase().includes(needle))
+      .slice(0, 8)
+      .map((n) => ({ placeId: n.placeId, label: n.label, name: n.name }));
+  }
   const data = (await placesPost(
     "places:autocomplete",
     "suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat",
@@ -303,6 +360,23 @@ export async function placeDetails(
   formattedAddress?: string;
   photoNames: string[];
 } | null> {
+  if (!hasPlacesKey()) {
+    const loc = FALLBACK_NEIGHBORHOODS.find((n) => n.placeId === placeId);
+    if (loc) {
+      return { name: loc.name, lat: loc.lat, lng: loc.lng, formattedAddress: loc.label, photoNames: [] };
+    }
+    const venue = FALLBACK_VENUES.find((v) => v.placeId === placeId);
+    if (venue) {
+      return {
+        name: venue.name,
+        lat: venue.lat,
+        lng: venue.lng,
+        formattedAddress: venue.formattedAddress,
+        photoNames: [],
+      };
+    }
+    return null;
+  }
   const res = await fetch(`${PLACES_BASE}/places/${encodeURIComponent(placeId)}`, {
     headers: {
       "X-Goog-Api-Key": apiKey(),

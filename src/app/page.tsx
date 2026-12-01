@@ -1206,14 +1206,6 @@ export default function Page() {
                 setSidebarOpen(true);
               }}
             />
-            {!process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <p className="max-w-sm rounded-lg bg-white p-4 text-center text-sm text-neutral-600 shadow dark:bg-neutral-900 dark:text-neutral-300">
-                  Set <code className="rounded bg-neutral-100 px-1 dark:bg-neutral-800">NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code> in
-                  .env.local to load the map.
-                </p>
-              </div>
-            )}
           </div>
           {/* Sibling of the z-0 isolated map container: always above every map pane/pin. */}
           <ReceiptPill />

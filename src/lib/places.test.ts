@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { perPersonMinutes } from "./places";
+import { autocomplete, hasPlacesKey, perPersonMinutes, placeDetails, searchPlaces } from "./places";
 import type { PlaceResult } from "./places";
 
 const mockFetch = vi.fn();
@@ -14,6 +14,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const venue: PlaceResult = {
@@ -61,5 +62,50 @@ describe("perPersonMinutes", () => {
     );
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(result.get("ChIJtest")).toEqual([{ personId: "a", minutes: 10 }]);
+  });
+});
+
+describe("zero-key fallback (no GOOGLE_MAPS_API_KEY)", () => {
+  const bboxGeometry = {
+    type: "Polygon" as const,
+    coordinates: [[[-80.3, 25.6], [-80.1, 25.6], [-80.1, 25.9], [-80.3, 25.9], [-80.3, 25.6]]],
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_MAPS_API_KEY", "");
+  });
+
+  it("hasPlacesKey is false when the key is unset", () => {
+    expect(hasPlacesKey()).toBe(false);
+  });
+
+  it("searchPlaces returns real South Florida fallback venues without throwing", async () => {
+    const results = await searchPlaces("tacos", bboxGeometry, 20);
+    expect(results.length).toBeGreaterThan(0);
+    for (const r of results) {
+      expect(r.placeId.startsWith("demo-")).toBe(true);
+      expect(r.lat).toBeGreaterThan(24.5);
+      expect(r.lat).toBeLessThan(27);
+      expect(r.lng).toBeGreaterThan(-81);
+      expect(r.lng).toBeLessThan(-79.5);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("autocomplete returns matching fallback neighborhoods", async () => {
+    const suggestions = await autocomplete("coral");
+    expect(suggestions.length).toBeGreaterThan(0);
+    expect(suggestions[0].placeId.startsWith("demo-loc-")).toBe(true);
+    expect(suggestions[0].name).toContain("Coral Gables");
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("placeDetails resolves a fallback neighborhood and venue", async () => {
+    const loc = await placeDetails("demo-loc-brickell");
+    expect(loc?.name).toBe("Brickell");
+    expect(loc?.photoNames).toEqual([]);
+    const venue = await placeDetails("demo-coyo-taco");
+    expect(venue?.name).toBe("Coyo Taco Wynwood");
+    await expect(placeDetails("demo-nope")).resolves.toBeNull();
   });
 });
