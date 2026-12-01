@@ -1,0 +1,157 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { VenueResult } from "@/app/api/places/route";
+import type { Person } from "@/lib/types";
+
+interface Props {
+  venue: VenueResult;
+  score: { score: number; oneLine: string } | null;
+  why: string | null;
+  isWinner: boolean;
+  people: Person[];
+  onClose: () => void;
+}
+
+const TRAVELMODE: Record<string, string> = { auto: "driving", bicycle: "bicycling", pedestrian: "walking" };
+
+export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Props) {
+  const [photos, setPhotos] = useState<string[]>([venue.photoName].filter(Boolean) as string[]);
+  const [index, setIndex] = useState(0);
+  const [directionPersonId, setDirectionPersonId] = useState<string>(people[0]?.id ?? "");
+
+  useEffect(() => {
+    setIndex(0);
+    setDirectionPersonId(people[0]?.id ?? "");
+    fetch("/api/place-details", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ placeId: venue.placeId }),
+    })
+      .then((r) => r.json())
+      .then((d: { photoNames?: string[] }) => {
+        if (d.photoNames && d.photoNames.length > 0) setPhotos(d.photoNames.slice(0, 8));
+      })
+      .catch(() => undefined);
+  }, [venue.placeId, people]);
+
+  const directionPerson = people.find((p) => p.id === directionPersonId);
+  const destination = `${venue.lat},${venue.lng}`;
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-2 dark:border-neutral-700">
+        <button onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white">
+          ← All places
+        </button>
+        {isWinner && (
+          <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-900 dark:text-orange-200">
+            TOP PICK
+          </span>
+        )}
+      </div>
+
+      <div className="relative bg-black">
+        {photos.length > 0 && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={`/api/place-photo?name=${encodeURIComponent(photos[index])}&w=1024`}
+            alt={venue.name}
+            className="h-52 w-full object-cover"
+          />
+        )}
+        {photos.length > 1 && (
+          <>
+            <button
+              onClick={() => setIndex((i) => (i - 1 + photos.length) % photos.length)}
+              className="absolute top-1/2 left-2 -translate-y-1/2 rounded-full bg-black/60 px-2 py-1 text-white"
+              aria-label="Previous photo"
+            >
+              ‹
+            </button>
+            <button
+              onClick={() => setIndex((i) => (i + 1) % photos.length)}
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full bg-black/60 px-2 py-1 text-white"
+              aria-label="Next photo"
+            >
+              ›
+            </button>
+            <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] text-white">
+              {index + 1} / {photos.length}
+            </span>
+          </>
+        )}
+      </div>
+      {score && (
+        <p className="border-b border-neutral-100 px-4 py-2 text-xs text-neutral-600 italic dark:border-neutral-800 dark:text-neutral-300">
+          Vision: {score.oneLine}
+        </p>
+      )}
+
+      <div className="flex-1 overflow-y-auto px-4 py-3">
+        <h3 className="text-base font-bold">{venue.name}</h3>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          {venue.rating ? `${venue.rating}★ (${venue.userRatingCount ?? 0} reviews)` : "No rating"}
+          {venue.formattedAddress ? ` · ${venue.formattedAddress}` : ""}
+        </p>
+
+        {why && (
+          <div className="mt-3 rounded-lg bg-orange-50 p-3 dark:bg-orange-950">
+            <p className="text-[11px] font-bold tracking-wider text-orange-800 uppercase dark:text-orange-300">
+              Why Muse Ember picked it
+            </p>
+            <p className="mt-1 text-sm text-neutral-800 dark:text-neutral-200">{why}</p>
+          </div>
+        )}
+
+        <h4 className="mt-4 text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+          Travel fairness
+        </h4>
+        <ul className="mt-1.5 space-y-1.5">
+          {venue.travelMinutes.map((t) => {
+            const limit = people.find((p) => p.id === t.personId)?.timeMinutes;
+            const over = t.minutes != null && limit != null && t.minutes > limit;
+            return (
+              <li key={t.personId} className="flex items-center justify-between text-sm">
+                <span>{t.label}</span>
+                <span className={over ? "font-semibold text-red-600 dark:text-red-400" : "text-green-700 dark:text-green-400"}>
+                  {t.minutes != null ? `${Math.round(t.minutes)} min` : "no route"}
+                  {limit != null && <span className="text-neutral-400"> / {limit} min budget</span>}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+
+        <h4 className="mt-4 text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+          Directions
+        </h4>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {people.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setDirectionPersonId(p.id)}
+              className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                directionPersonId === p.id
+                  ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+                  : "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        {directionPerson && (
+          <a
+            href={`https://www.google.com/maps/dir/?api=1&origin=${directionPerson.lat},${directionPerson.lng}&destination=${destination}&travelmode=${TRAVELMODE[directionPerson.costing] ?? "driving"}`}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 block rounded-full bg-neutral-900 py-2 text-center text-sm font-semibold text-white dark:bg-white dark:text-neutral-900"
+          >
+            Open in Google Maps — {directionPerson.label}
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}

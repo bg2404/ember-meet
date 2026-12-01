@@ -43,6 +43,34 @@ interface LedgerEntry {
   costUsd: number;
   promptTokens: number;
   completionTokens: number;
+  cachedInputTokens: number;
+}
+
+export interface ReceiptCall {
+  ts: string;
+  route: string;
+  promptTokens: number;
+  completionTokens: number;
+  cachedInputTokens: number;
+  costUsd: number;
+  cacheHitPct: number;
+}
+
+export interface Receipt {
+  spentUsd: number;
+  capUsd: number;
+  remainingUsd: number;
+  calls: ReceiptCall[];
+  totals: {
+    promptTokens: number;
+    completionTokens: number;
+    cachedInputTokens: number;
+    cacheHitPct: number;
+    maxPromptTokens: number;
+    under200K: boolean;
+    naiveCostUsd: number;
+    savingsPct: number;
+  };
 }
 
 interface Ledger {
@@ -225,6 +253,7 @@ export async function chatJson<T>(options: ChatOptions): Promise<ChatResult<T>> 
     costUsd,
     promptTokens: usage.promptTokens,
     completionTokens: usage.completionTokens,
+    cachedInputTokens: usage.cachedInputTokens,
   });
 
   const result: ChatResult<T> = { data, usage, costUsd, cached: false };
@@ -235,4 +264,41 @@ export async function chatJson<T>(options: ChatOptions): Promise<ChatResult<T>> 
 export function spendStatus(): { spentUsd: number; capUsd: number; entries: number } {
   const ledger = readLedger();
   return { spentUsd: ledger.spentUsd, capUsd: SPEND_CAP_USD, entries: ledger.entries.length };
+}
+
+export function receipt(): Receipt {
+  const ledger = readLedger();
+  const calls: ReceiptCall[] = ledger.entries.map((e) => ({
+    ts: e.ts,
+    route: e.route,
+    promptTokens: e.promptTokens,
+    completionTokens: e.completionTokens,
+    cachedInputTokens: e.cachedInputTokens ?? 0,
+    costUsd: e.costUsd,
+    cacheHitPct: e.promptTokens > 0 ? ((e.cachedInputTokens ?? 0) / e.promptTokens) * 100 : 0,
+  }));
+  const promptTokens = calls.reduce((a, c) => a + c.promptTokens, 0);
+  const cachedInputTokens = calls.reduce((a, c) => a + c.cachedInputTokens, 0);
+  const completionTokens = calls.reduce((a, c) => a + c.completionTokens, 0);
+  const maxPromptTokens = calls.reduce((a, c) => Math.max(a, c.promptTokens), 0);
+  const naiveCostUsd =
+    (promptTokens / 1e6) * PRICING.inputUsdPer1M +
+    (completionTokens / 1e6) * PRICING.outputUsdPer1M;
+  const savingsPct = naiveCostUsd > 0 ? ((naiveCostUsd - ledger.spentUsd) / naiveCostUsd) * 100 : 0;
+  return {
+    spentUsd: ledger.spentUsd,
+    capUsd: SPEND_CAP_USD,
+    remainingUsd: Math.max(0, SPEND_CAP_USD - ledger.spentUsd),
+    calls,
+    totals: {
+      promptTokens,
+      completionTokens,
+      cachedInputTokens,
+      cacheHitPct: promptTokens > 0 ? (cachedInputTokens / promptTokens) * 100 : 0,
+      maxPromptTokens,
+      under200K: maxPromptTokens < TOKEN_GUARD,
+      naiveCostUsd,
+      savingsPct,
+    },
+  };
 }

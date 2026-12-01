@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EmberMap, type MapMode } from "@/components/EmberMap";
+import { EmberMap, PERSON_COLORS, type MapMode } from "@/components/EmberMap";
 import { PersonAutocomplete } from "@/components/PersonAutocomplete";
+import { DetailSheet } from "@/components/DetailSheet";
+import { ReceiptPill } from "@/components/Receipt";
 import { PRESETS, presetToPeople, personId } from "@/lib/presets";
 import type { Costing, IsochroneResponse, Person } from "@/lib/types";
 import type { VenueResult } from "@/app/api/places/route";
@@ -14,80 +16,161 @@ const COSTING_LABELS: { value: Costing; label: string }[] = [
   { value: "pedestrian", label: "Walk" },
 ];
 
-interface Snapshot {
-  people: Person[];
+interface SavedPreset {
+  id: string;
+  name: string;
+  people: { label: string; lat: number; lng: number; costing: Costing; timeMinutes: number }[];
   vibe: string;
-  label: string;
+  mustHaves: string;
+}
+
+type Stage = "idle" | "reach" | "places" | "analyze" | "done";
+
+const STAGE_LABEL: Record<Stage, string> = {
+  idle: "",
+  reach: "Finding common ground…",
+  places: "Searching places everyone can reach…",
+  analyze: "Muse Ember is ranking…",
+  done: "",
+};
+
+function loadSavedPresets(): SavedPreset[] {
+  try {
+    const raw = localStorage.getItem("ember-presets");
+    const parsed = raw ? (JSON.parse(raw) as SavedPreset[]) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 export default function Page() {
   const [people, setPeople] = useState<Person[]>(() => presetToPeople(PRESETS[0]));
   const [activePreset, setActivePreset] = useState<string>(PRESETS[0].id);
-  const [mode, setMode] = useState<MapMode>("light");
+  const [theme, setTheme] = useState<MapMode>(() =>
+    typeof localStorage !== "undefined" && localStorage.getItem("ember-theme") === "dark" ? "dark" : "light",
+  );
   const [result, setResult] = useState<IsochroneResponse | null>(null);
   const [showPartial, setShowPartial] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [fitKey, setFitKey] = useState(0);
+  const [stage, setStage] = useState<Stage>("idle");
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("restaurants cafes bars");
   const [vibe, setVibe] = useState("");
+  const [mustHaves, setMustHaves] = useState("");
   const [venues, setVenues] = useState<VenueResult[] | null>(null);
-  const [venuesLoading, setVenuesLoading] = useState(false);
+  const [analyze, setAnalyze] = useState<{
+    winner: { placeId: string; name: string; score: number; why: string };
+    backups: { placeId: string; name: string; score: number; why: string }[];
+    summary: string;
+    stage1Scores: { placeId: string; score: number; oneLine: string }[];
+  } | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [planInput, setPlanInput] = useState("");
   const [planMessage, setPlanMessage] = useState<string | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
-  const [undoStack, setUndoStack] = useState<Snapshot[]>([]);
-  const [analyzeResult, setAnalyzeResult] = useState<{
-    winner: { name: string; score: number; why: string };
-    backups: { name: string; score: number; why: string }[];
-    summary: string;
-    costUsd: number;
-  } | null>(null);
-  const [analyzeLoading, setAnalyzeLoading] = useState(false);
-  const mountedRef = useRef(false);
+  const [undoStack, setUndoStack] = useState<{ people: Person[]; vibe: string; label: string }[]>([]);
+  const [editOpen, setEditOpen] = useState(false);
+  const [showList, setShowList] = useState(true);
+  const [savedPresets, setSavedPresets] = useState<SavedPreset[]>([]);
+  const [newPresetOpen, setNewPresetOpen] = useState(false);
+  const [newPresetName, setNewPresetName] = useState("");
+  const [planBusy, setPlanBusy] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const startedRef = useRef(false);
 
+  const running = stage === "reach" || stage === "places" || stage === "analyze";
   const activeGeometry = result?.intersection ?? (showPartial && result?.partial ? result.partial.geometry : null);
 
-  const runReachability = useCallback(async (current: Person[]) => {
-    setLoading(true);
+  useEffect(() => {
+    setSavedPresets(loadSavedPresets());
+    localStorage.setItem("ember-theme", theme);
+  }, [theme]);
+
+  const runFlow = useCallback(async (current: Person[], vibeStr: string, mustHavesStr: string) => {
+    abortRef.current?.abort();
+    const ctl = new AbortController();
+    abortRef.current = ctl;
+    const signal = ctl.signal;
     setError(null);
-    setShowPartial(false);
-    setVenues(null);
-    setAnalyzeResult(null);
+    setSelectedId(null);
+    setHoveredId(null);
+    setStage("reach");
+    setProgress(8);
     try {
-      const res = await fetch("/api/isochrone", {
+      const isoRes = await fetch("/api/isochrone", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ origins: current }),
+        signal,
       });
-      const data = (await res.json()) as IsochroneResponse & { error?: string };
-      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
-      setResult(data);
+      const iso = (await isoRes.json()) as IsochroneResponse & { error?: string };
+      if (!isoRes.ok) throw new Error(iso.error ?? `Reachability failed (${isoRes.status})`);
+      setResult(iso);
+      setFitKey((k) => k + 1);
+      setShowPartial(false);
+      setProgress(35);
+
+      const geometry = iso.intersection ?? iso.partial?.geometry ?? null;
+      if (!geometry) {
+        setStage("done");
+        setProgress(100);
+        return;
+      }
+
+      setStage("places");
+      const query = [vibeStr, mustHavesStr].filter(Boolean).join(" ") || "restaurants cafes bars";
+      const placesRes = await fetch("/api/places", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ geometry, people: current, query }),
+        signal,
+      });
+      const placesData = (await placesRes.json()) as { venues?: VenueResult[]; error?: string };
+      if (!placesRes.ok) throw new Error(placesData.error ?? `Places search failed (${placesRes.status})`);
+      const found = placesData.venues ?? [];
+      setVenues(found);
+      setProgress(65);
+      if (found.length === 0) {
+        setStage("done");
+        setProgress(100);
+        return;
+      }
+
+      setStage("analyze");
+      const analyzeRes = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ venues: found, vibe: vibeStr || undefined }),
+        signal,
+      });
+      const analyzeData = (await analyzeRes.json()) as typeof analyze & { error?: string };
+      if (!analyzeRes.ok) throw new Error(analyzeData.error ?? `AI ranking failed (${analyzeRes.status})`);
+      setAnalyze(analyzeData as NonNullable<typeof analyze>);
+      setProgress(100);
+      setStage("done");
     } catch (err) {
+      if (signal.aborted) return;
       setError(err instanceof Error ? err.message : "Something went wrong");
-      setResult(null);
-    } finally {
-      setLoading(false);
+      setStage("done");
     }
   }, []);
 
-  // Auto-run reachability on first load.
+  // Single-flow auto-run on first load.
   useEffect(() => {
-    if (mountedRef.current) return;
-    mountedRef.current = true;
-    void runReachability(people);
+    if (startedRef.current) return;
+    startedRef.current = true;
+    void runFlow(people, "", "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const updatePerson = (id: string, patch: Partial<Person>) => {
     setPeople((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
     setActivePreset("");
-    setResult(null);
   };
 
-  const removePerson = (id: string) => {
-    setPeople((ps) => ps.filter((p) => p.id !== id));
-    setResult(null);
-  };
+  const removePerson = (id: string) => setPeople((ps) => ps.filter((p) => p.id !== id));
 
   const addPerson = () => {
     if (people.length >= 12) return;
@@ -95,16 +178,95 @@ export default function Page() {
       ...ps,
       { id: personId(ps.length), label: `Person ${ps.length + 1}`, lat: 25.82, lng: -80.19, costing: "auto" as Costing, timeMinutes: 20 },
     ]);
-    setResult(null);
   };
 
   const applyPreset = (presetId: string) => {
-    const preset = PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    const next = presetToPeople(preset);
-    setPeople(next);
-    setActivePreset(presetId);
-    void runReachability(next);
+    const builtIn = PRESETS.find((p) => p.id === presetId);
+    if (builtIn) {
+      const next = presetToPeople(builtIn);
+      setPeople(next);
+      setActivePreset(presetId);
+      void runFlow(next, vibe, mustHaves);
+      return;
+    }
+    const saved = savedPresets.find((p) => p.id === presetId);
+    if (saved) {
+      const next = saved.people.map((p, i) => ({ ...p, id: personId(i) }));
+      setPeople(next);
+      setVibe(saved.vibe);
+      setMustHaves(saved.mustHaves);
+      setActivePreset(presetId);
+      void runFlow(next, saved.vibe, saved.mustHaves);
+    }
+  };
+
+  const saveCurrentPreset = () => {
+    const name = newPresetName.trim() || `Setup ${savedPresets.length + 1}`;
+    const preset: SavedPreset = {
+      id: `saved-${Date.now().toString(36)}`,
+      name,
+      people: people.map((p) => ({ label: p.label, lat: p.lat, lng: p.lng, costing: p.costing, timeMinutes: p.timeMinutes })),
+      vibe,
+      mustHaves,
+    };
+    const next = [...savedPresets, preset];
+    setSavedPresets(next);
+    localStorage.setItem("ember-presets", JSON.stringify(next));
+    setActivePreset(preset.id);
+    setNewPresetOpen(false);
+    setNewPresetName("");
+  };
+
+  const aiNewPreset = async () => {
+    setPlanBusy(true);
+    try {
+      const res = await fetch("/api/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message:
+            "Invent a complete new EmberMeet preset: a fun South Florida group of 2-5 people, sensing varied neighborhoods, mixed walk/bike/drive modes, varied 10-40 minute budgets. Return action replace with the full people list and a vibe.",
+          people: [],
+        }),
+      });
+      const data = (await res.json()) as PlanResult & { error?: string; people?: PlanPerson[] | null };
+      if (!res.ok) throw new Error(data.error ?? "AI preset failed");
+      const value = data as PlanResult & { people?: PlanPerson[] | null };
+      if (value.action === "replace" && Array.isArray(value.people)) {
+        const next: Person[] = value.people.map((p, i) => ({
+          id: personId(i),
+          label: p.label,
+          lat: p.lat,
+          lng: p.lng,
+          costing: p.costing as Costing,
+          timeMinutes: p.timeMinutes,
+        }));
+        setUndoStack((stack) => [...stack, { people, vibe, label: "AI preset" }]);
+        setPeople(next);
+        if (data.vibe) setVibe(data.vibe);
+        const name = newPresetName.trim() || "AI preset";
+        const preset: SavedPreset = {
+          id: `ai-${Date.now().toString(36)}`,
+          name,
+          people: next.map((p) => ({ label: p.label, lat: p.lat, lng: p.lng, costing: p.costing, timeMinutes: p.timeMinutes })),
+          vibe: data.vibe ?? "",
+          mustHaves,
+        };
+        setSavedPresets((prev) => {
+          const merged = [...prev, preset];
+          localStorage.setItem("ember-presets", JSON.stringify(merged));
+          return merged;
+        });
+        setActivePreset(preset.id);
+        void runFlow(next, data.vibe ?? vibe, mustHaves);
+      }
+      setNewPresetOpen(false);
+      setNewPresetName("");
+    } catch {
+      setError("AI preset generation failed");
+    } finally {
+      setPlanBusy(false);
+    }
   };
 
   const applyPlan = (plan: PlanResult, label: string): Person[] => {
@@ -135,7 +297,9 @@ export default function Page() {
             timeMinutes: change.person.timeMinutes,
           }];
         } else if (change.op === "update") {
-          next = next.map((p) => (p.id === change.id ? { ...p, ...change.fields, costing: (change.fields.costing as Costing) ?? p.costing } : p));
+          next = next.map((p) =>
+            p.id === change.id ? { ...p, ...change.fields, costing: (change.fields.costing as Costing) ?? p.costing } : p,
+          );
         } else if (change.op === "remove") {
           next = next.filter((p) => p.id !== change.id);
         }
@@ -165,7 +329,7 @@ export default function Page() {
       if (data.action !== "keep") {
         const next = applyPlan(data, `Plan: ${message}`);
         setPlanInput("");
-        void runReachability(next);
+        void runFlow(next, data.vibe ?? vibe, mustHaves);
       }
     } catch (err) {
       setPlanMessage(err instanceof Error ? err.message : "Planner failed");
@@ -181,83 +345,115 @@ export default function Page() {
     setPeople(last.people);
     setVibe(last.vibe);
     setActivePreset("");
-    void runReachability(last.people);
+    void runFlow(last.people, last.vibe, mustHaves);
     setPlanMessage(`Undone: ${last.label}`);
   };
 
-  const findPlaces = async () => {
-    if (!activeGeometry) return;
-    setVenuesLoading(true);
-    setAnalyzeResult(null);
-    try {
-      const res = await fetch("/api/places", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ geometry: activeGeometry, people, query }),
-      });
-      const data = (await res.json()) as { venues?: VenueResult[]; error?: string };
-      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
-      setVenues(data.venues ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Places search failed");
-    } finally {
-      setVenuesLoading(false);
-    }
-  };
+  const pins = useMemo(() => {
+    if (!venues) return [];
+    const order = analyze?.stage1Scores?.map((s) => s.placeId) ?? venues.map((v) => v.placeId);
+    const winnerId = analyze?.winner.placeId;
+    return order
+      .slice(0, 12)
+      .map((placeId, i) => {
+        const v = venues.find((x) => x.placeId === placeId);
+        if (!v) return null;
+        return { placeId, lat: v.lat, lng: v.lng, rank: i + 1, name: v.name, isWinner: placeId === winnerId };
+      })
+      .filter((p): p is NonNullable<typeof p> => p !== null);
+  }, [venues, analyze]);
 
-  const analyze = async () => {
-    if (!venues?.length) return;
-    setAnalyzeLoading(true);
-    try {
-      const res = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ venues, vibe: vibe || undefined }),
-      });
-      const data = (await res.json()) as {
-        winner?: { name: string; score: number; why: string };
-        backups?: { name: string; score: number; why: string }[];
-        summary?: string;
-        costUsd?: number;
-        error?: string;
-      };
-      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
-      setAnalyzeResult({
-        winner: data.winner!,
-        backups: data.backups ?? [],
-        summary: data.summary ?? "",
-        costUsd: data.costUsd ?? 0,
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI ranking failed");
-    } finally {
-      setAnalyzeLoading(false);
-    }
-  };
-
-  const partialShown = useMemo(
-    () => (showPartial && result?.partial ? result.partial.geometry : null),
-    [showPartial, result],
-  );
-
+  const selectedVenue = venues?.find((v) => v.placeId === selectedId) ?? null;
+  const scoreOf = (placeId: string) => analyze?.stage1Scores.find((s) => s.placeId === placeId) ?? null;
+  const whyOf = (placeId: string) =>
+    placeId === analyze?.winner.placeId ? analyze.winner.why : analyze?.backups.find((b) => b.placeId === placeId)?.why ?? null;
   const labelOf = (id: string) => people.find((p) => p.id === id)?.label ?? id;
+  const dark = theme === "dark";
+  const partialShown = showPartial && result?.partial ? result.partial.geometry : null;
+
+  const rankedCards = useMemo(() => {
+    if (!venues) return [];
+    const order = analyze?.stage1Scores?.map((s) => s.placeId) ?? venues.map((v) => v.placeId);
+    return order
+      .map((placeId) => venues.find((v) => v.placeId === placeId))
+      .filter((v): v is VenueResult => Boolean(v));
+  }, [venues, analyze]);
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-neutral-100 text-neutral-900">
-      <header className="flex items-center justify-between gap-4 border-b border-neutral-200 bg-white px-4 py-2">
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-lg font-bold tracking-tight">EmberMeet</h1>
-          <span className="text-xs text-neutral-500">N-person reachability · South Florida</span>
+    <div className={`${dark ? "dark" : ""} flex h-screen w-screen flex-col bg-stone-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100`}>
+      <header className="z-30 flex items-center gap-3 border-b border-neutral-200 bg-white px-4 py-2 dark:border-neutral-800 dark:bg-neutral-900">
+        <h1 className="shrink-0 text-lg font-bold tracking-tight">EmberMeet</h1>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              onClick={() => applyPreset(preset.id)}
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                activePreset === preset.id
+                  ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-900"
+                  : "border-neutral-300 text-neutral-700 hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-500"
+              }`}
+            >
+              {preset.name}
+            </button>
+          ))}
+          {savedPresets.map((preset) => (
+            <button
+              key={preset.id}
+              onClick={() => applyPreset(preset.id)}
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                activePreset === preset.id
+                  ? "border-orange-600 bg-orange-600 text-white"
+                  : "border-orange-300 text-orange-700 hover:border-orange-500 dark:border-orange-700 dark:text-orange-300"
+              }`}
+            >
+              {preset.name}
+            </button>
+          ))}
+          <div className="relative shrink-0">
+            <button
+              onClick={() => setNewPresetOpen((v) => !v)}
+              className="rounded-full border border-dashed border-neutral-400 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:border-neutral-900 dark:border-neutral-600 dark:text-neutral-300 dark:hover:border-white"
+            >
+              + New preset
+            </button>
+            {newPresetOpen && (
+              <>
+                <button aria-label="Close" className="fixed inset-0 z-10 cursor-default" onClick={() => setNewPresetOpen(false)} />
+                <div className="absolute left-0 z-20 mt-2 w-64 rounded-xl border border-neutral-200 bg-white p-3 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
+                  <input
+                    value={newPresetName}
+                    onChange={(e) => setNewPresetName(e.target.value)}
+                    placeholder="Preset name"
+                    className="w-full rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
+                  />
+                  <button
+                    onClick={saveCurrentPreset}
+                    className="mt-2 w-full rounded-full bg-neutral-900 py-1.5 text-xs font-semibold text-white dark:bg-white dark:text-neutral-900"
+                  >
+                    Save current setup
+                  </button>
+                  <button
+                    onClick={() => void aiNewPreset()}
+                    disabled={planBusy}
+                    className="mt-1.5 w-full rounded-full bg-orange-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {planBusy ? "Inventing…" : "AI: invent a preset"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-1 rounded-full bg-neutral-100 p-1" role="tablist" aria-label="Map layer">
+        <div className="flex shrink-0 items-center gap-1 rounded-full bg-neutral-100 p-1 dark:bg-neutral-800" role="tablist" aria-label="Map layer">
           {(["light", "dark", "satellite"] as MapMode[]).map((m) => (
             <button
               key={m}
               role="tab"
-              aria-selected={mode === m}
-              onClick={() => setMode(m)}
+              aria-selected={theme === m}
+              onClick={() => setTheme(m)}
               className={`rounded-full px-3 py-1 text-xs font-medium capitalize transition ${
-                mode === m ? "bg-neutral-900 text-white" : "text-neutral-600 hover:text-neutral-900"
+                theme === m ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white"
               }`}
             >
               {m}
@@ -266,278 +462,306 @@ export default function Page() {
         </div>
       </header>
 
+      {running && (
+        <div className="relative z-30 h-0.5 bg-transparent" aria-hidden>
+          <div className="h-full bg-orange-500 transition-all duration-500" style={{ width: `${progress}%` }} />
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-96 shrink-0 flex-col gap-4 overflow-y-auto border-r border-neutral-200 bg-white p-4">
-          <section>
-            <h2 className="mb-2 text-xs font-semibold tracking-wider text-neutral-500 uppercase">Presets</h2>
-            <div className="flex flex-wrap gap-1.5">
-              {PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  onClick={() => applyPreset(preset.id)}
-                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                    activePreset === preset.id
-                      ? "border-neutral-900 bg-neutral-900 text-white"
-                      : "border-neutral-300 text-neutral-700 hover:border-neutral-500"
-                  }`}
-                >
-                  {preset.name}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="rounded-lg bg-neutral-50 p-3">
-            <h2 className="mb-2 text-xs font-semibold tracking-wider text-neutral-500 uppercase">Plan with AI</h2>
-            <div className="flex gap-1.5">
-              <input
-                value={planInput}
-                onChange={(e) => setPlanInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && void submitPlan()}
-                placeholder='e.g. "add Sofia from Doral, 30 min drive"'
-                className="min-w-0 flex-1 rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm"
-              />
-              <button
-                onClick={() => void submitPlan()}
-                disabled={planLoading || !planInput.trim()}
-                className="rounded-full bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-              >
-                {planLoading ? "…" : "Apply"}
-              </button>
-            </div>
-            {planMessage && <p className="mt-2 text-xs text-neutral-600">{planMessage}</p>}
-            {undoStack.length > 0 && (
-              <button onClick={undoPlan} className="mt-1.5 text-xs font-medium text-orange-700 underline">
-                Undo ({undoStack[undoStack.length - 1].label})
-              </button>
-            )}
-            <label className="mt-2 block text-[11px] text-neutral-500">
-              Vibe
-              <input
-                value={vibe}
-                onChange={(e) => setVibe(e.target.value)}
-                placeholder="date night, casual, loud…"
-                className="mt-0.5 w-full rounded border border-neutral-300 bg-white px-2 py-1 text-sm"
-              />
-            </label>
-          </section>
-
-          <section className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-semibold tracking-wider text-neutral-500 uppercase">
-                People ({people.length}/12)
-              </h2>
-              <button
-                onClick={addPerson}
-                disabled={people.length >= 12}
-                className="text-xs font-medium text-neutral-700 underline disabled:no-underline disabled:opacity-40"
-              >
-                + Add person
-              </button>
-            </div>
-            {people.map((person) => (
-              <div key={person.id} className="rounded-lg border border-neutral-200 p-2.5">
-                <div className="flex items-center gap-2">
-                  <PersonAutocomplete
-                    label={person.label}
-                    onSelect={(details) => updatePerson(person.id, details)}
+        <aside
+          className={`${
+            showList ? "flex" : "hidden"
+          } w-full flex-col gap-4 overflow-y-auto border-r border-neutral-200 bg-white p-4 md:flex md:w-[408px] md:shrink-0 dark:border-neutral-800 dark:bg-neutral-900`}
+        >
+          {selectedVenue ? (
+            <DetailSheet
+              venue={selectedVenue}
+              score={scoreOf(selectedVenue.placeId)}
+              why={whyOf(selectedVenue.placeId)}
+              isWinner={selectedVenue.placeId === analyze?.winner.placeId}
+              people={people}
+              onClose={() => setSelectedId(null)}
+            />
+          ) : (
+            <>
+              <section>
+                <h2 className="mb-2 text-xs font-semibold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+                  Tell Muse Ember where to meet
+                </h2>
+                <div className="flex gap-1.5">
+                  <input
+                    value={planInput}
+                    onChange={(e) => setPlanInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && void submitPlan()}
+                    placeholder='Type a plan… e.g. "move Bob to 30 min"'
+                    className="min-w-0 flex-1 rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
                   />
                   <button
-                    onClick={() => removePerson(person.id)}
-                    className="text-xs text-neutral-400 hover:text-red-600"
-                    aria-label={`Remove ${person.label}`}
+                    onClick={() => void submitPlan()}
+                    disabled={planLoading || !planInput.trim()}
+                    className="rounded-full bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
                   >
-                    ✕
+                    {planLoading ? "…" : "Apply"}
                   </button>
                 </div>
-                <div className="mt-2 flex items-center gap-1.5">
-                  {COSTING_LABELS.map((c) => (
-                    <button
-                      key={c.value}
-                      onClick={() => updatePerson(person.id, { costing: c.value })}
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        person.costing === c.value
-                          ? "bg-neutral-900 text-white"
-                          : "bg-neutral-100 text-neutral-600"
-                      }`}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
-                  <label className="ml-auto flex items-center gap-1 text-xs text-neutral-600">
-                    <input
-                      type="number"
-                      min={1}
-                      max={120}
-                      value={person.timeMinutes}
-                      onChange={(e) => updatePerson(person.id, { timeMinutes: Number(e.target.value) })}
-                      className="w-14 rounded border border-neutral-300 px-1 py-0.5 text-right"
-                      aria-label={`${person.label} minutes`}
-                    />
-                    min
-                  </label>
-                </div>
-              </div>
-            ))}
-          </section>
+                {planMessage && <p className="mt-2 text-xs text-neutral-600 dark:text-neutral-300">{planMessage}</p>}
+                {undoStack.length > 0 && (
+                  <button onClick={undoPlan} className="mt-1 text-xs font-medium text-orange-700 underline dark:text-orange-400">
+                    Undo ({undoStack[undoStack.length - 1].label})
+                  </button>
+                )}
+              </section>
 
-          <button
-            onClick={() => void runReachability(people)}
-            disabled={loading || people.length === 0}
-            className="rounded-full bg-orange-600 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-500 disabled:opacity-50"
-          >
-            {loading ? "Computing…" : result ? "Recompute" : "Find our spot"}
-          </button>
-
-          {error && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">{error}</p>}
-
-          {result && (
-            <section className="rounded-lg border border-neutral-200 p-3">
-              {result.intersection ? (
-                <div>
-                  <p className="text-sm font-semibold">Common ground found</p>
-                  <p className="mt-1 text-xs text-neutral-600">
-                    Everyone can reach <strong>{result.intersectionAreaKm2?.toFixed(2)} km²</strong> within
-                    their time budgets.
-                  </p>
-                </div>
-              ) : result.partial ? (
-                <div>
-                  <p className="text-sm font-semibold">No single spot for everyone</p>
-                  <p className="mt-1 text-xs text-neutral-600">
-                    Largest overlapping group: {result.partial.includedIds.length} of {people.length} people (
-                    {result.partial.includedIds.map(labelOf).join(", ")}), covering{" "}
-                    {result.partial.areaKm2.toFixed(2)} km².
-                  </p>
-                  <p className="mt-1 text-xs text-neutral-600">
-                    Left out: {result.partial.excludedIds.map(labelOf).join(", ")}
-                  </p>
+              <section className="flex flex-wrap gap-1.5" aria-label="People">
+                {people.map((person, i) => (
                   <button
-                    onClick={() => setShowPartial((v) => !v)}
-                    className="mt-2 rounded-full bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white"
+                    key={person.id}
+                    onClick={() => setEditOpen(true)}
+                    className="flex items-center gap-1.5 rounded-full border border-neutral-200 py-1 pr-2.5 pl-1 text-xs dark:border-neutral-700"
+                    title={`${person.label} — ${person.costing}, ${person.timeMinutes} min`}
                   >
-                    {showPartial ? "Hide partial overlap" : "Show partial overlap"}
+                    <span
+                      className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                      style={{ backgroundColor: PERSON_COLORS[i % PERSON_COLORS.length] }}
+                    >
+                      {String.fromCharCode(65 + i)}
+                    </span>
+                    {COSTING_LABELS.find((c) => c.value === person.costing)?.label}
+                    <span className="text-neutral-500 dark:text-neutral-400">{person.timeMinutes}m</span>
                   </button>
-                </div>
-              ) : (
-                <p className="text-sm text-neutral-600">
-                  No overlap at all — try larger time budgets or closer locations.
-                </p>
-              )}
-              <ul className="mt-2 space-y-0.5">
-                {result.polygons.map((poly) => (
-                  <li key={poly.id} className="text-[11px] text-neutral-500">
-                    {labelOf(poly.id)}: {poly.areaKm2.toFixed(1)} km² reachable
-                  </li>
                 ))}
-              </ul>
-            </section>
-          )}
+                <button
+                  onClick={() => setEditOpen(true)}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    editOpen
+                      ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-900"
+                      : "border-neutral-300 text-neutral-700 hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-300"
+                  }`}
+                >
+                  {editOpen ? "▾ Vibe & people" : "▸ Vibe & people"}
+                </button>
+              </section>
 
-          {activeGeometry && (
-            <section className="rounded-lg border border-neutral-200 p-3">
-              <h2 className="text-xs font-semibold tracking-wider text-neutral-500 uppercase">Places in reach</h2>
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="restaurants cafes bars"
-                className="mt-2 w-full rounded border border-neutral-300 px-2 py-1.5 text-sm"
-              />
-              <button
-                onClick={() => void findPlaces()}
-                disabled={venuesLoading}
-                className="mt-2 w-full rounded-full bg-neutral-900 py-2 text-sm font-semibold text-white disabled:opacity-50"
-              >
-                {venuesLoading ? "Searching…" : "Find places everyone can reach"}
-              </button>
-              {venues && (
+              {editOpen && (
+                <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 p-3 dark:border-neutral-700">
+                  <label className="block text-xs font-medium">
+                    Vibe
+                    <input
+                      value={vibe}
+                      onChange={(e) => setVibe(e.target.value)}
+                      placeholder="date night, casual, loud…"
+                      className="mt-1 w-full rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium">
+                    Must-haves
+                    <input
+                      value={mustHaves}
+                      onChange={(e) => setMustHaves(e.target.value)}
+                      placeholder="e.g. outdoor seating, salsa dancing"
+                      className="mt-1 w-full rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
+                    />
+                  </label>
+                  {people.map((person, i) => (
+                    <div key={person.id} className="rounded-lg border border-neutral-200 p-2.5 dark:border-neutral-700">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                          style={{ backgroundColor: PERSON_COLORS[i % PERSON_COLORS.length] }}
+                        >
+                          {String.fromCharCode(65 + i)}
+                        </span>
+                        <PersonAutocomplete
+                          label={person.label}
+                          onSelect={(details) => updatePerson(person.id, details)}
+                        />
+                        <button
+                          onClick={() => removePerson(person.id)}
+                          className="shrink-0 text-xs text-neutral-400 hover:text-red-600"
+                          aria-label={`Remove ${person.label}`}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="mt-2 flex items-center gap-1.5">
+                        {COSTING_LABELS.map((c) => (
+                          <button
+                            key={c.value}
+                            onClick={() => updatePerson(person.id, { costing: c.value })}
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              person.costing === c.value
+                                ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+                                : "bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+                            }`}
+                          >
+                            {c.label}
+                          </button>
+                        ))}
+                        <span className="ml-auto text-xs font-medium">{person.timeMinutes}m</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={5}
+                        max={45}
+                        value={person.timeMinutes}
+                        onChange={(e) => updatePerson(person.id, { timeMinutes: Number(e.target.value) })}
+                        className="mt-1 w-full accent-orange-600"
+                        aria-label={`${person.label} travel time 5 to 45 minutes`}
+                      />
+                    </div>
+                  ))}
+                  <div className="flex gap-2">
+                    <button
+                      onClick={addPerson}
+                      disabled={people.length >= 12}
+                      className="flex-1 rounded-full border border-neutral-300 py-1.5 text-xs font-medium disabled:opacity-40 dark:border-neutral-700"
+                    >
+                      + Add person
+                    </button>
+                    <button
+                      onClick={() => void runFlow(people, vibe, mustHaves)}
+                      disabled={running}
+                      className="flex-1 rounded-full bg-orange-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                    >
+                      {running ? STAGE_LABEL[stage] : "Recompute"}
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {error && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>}
+
+              {running && <p className="text-xs text-neutral-500 dark:text-neutral-400">{STAGE_LABEL[stage]}</p>}
+
+              {result && (
+                <section className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-700">
+                  {result.intersection ? (
+                    <p className="text-sm">
+                      Common ground: <strong>{result.intersectionAreaKm2?.toFixed(2)} km²</strong>
+                    </p>
+                  ) : result.partial ? (
+                    <div className="text-sm">
+                      <p>No single spot for everyone ({result.partial.includedIds.length} of {people.length}).</p>
+                      <button
+                        onClick={() => setShowPartial((v) => !v)}
+                        className="mt-1.5 rounded-full bg-neutral-900 px-3 py-1 text-xs font-medium text-white dark:bg-white dark:text-neutral-900"
+                      >
+                        {showPartial ? "Hide partial overlap" : "Show partial overlap"}
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-neutral-600 dark:text-neutral-300">No overlap at all — widen budgets.</p>
+                  )}
+                </section>
+              )}
+
+              {!running && analyze && rankedCards.length > 0 && (
                 <>
-                  <ul className="mt-3 space-y-2">
-                    {venues.map((v) => (
-                      <li key={v.placeId} className="flex gap-2 rounded-lg border border-neutral-100 p-2">
-                        {v.photoName && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={`/api/place-photo?name=${encodeURIComponent(v.photoName)}&w=512`}
-                            alt=""
-                            className="h-14 w-14 shrink-0 rounded object-cover"
-                          />
-                        )}
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">{v.name}</p>
-                          <p className="text-[11px] text-neutral-500">
-                            {v.rating ? `${v.rating}★ (${v.userRatingCount ?? 0})` : "No rating"}
-                          </p>
-                          <p className="mt-0.5 flex flex-wrap gap-1">
-                            {v.travelMinutes.map((t) => {
-                              const limit = people.find((p) => p.id === t.personId)?.timeMinutes;
-                              const over = t.minutes != null && limit != null && t.minutes > limit;
-                              return (
-                                <span
-                                  key={t.personId}
-                                  className={`rounded-full px-1.5 py-px text-[10px] ${over ? "bg-red-100 text-red-700" : "bg-green-100 text-green-800"}`}
-                                >
-                                  {t.label}: {t.minutes != null ? `${Math.round(t.minutes)}m` : "—"}
+                  <section className="rounded-xl border border-orange-300 bg-orange-50 p-3 dark:border-orange-800 dark:bg-orange-950">
+                    <p className="text-[11px] font-bold tracking-wider text-orange-800 uppercase dark:text-orange-300">
+                      Muse Ember Decision Brief
+                    </p>
+                    <p className="mt-1 text-sm font-bold">
+                      {analyze.winner.name} ({analyze.winner.score.toFixed(1)})
+                    </p>
+                    <p className="mt-0.5 text-xs text-neutral-700 dark:text-neutral-300">{analyze.winner.why}</p>
+                    <p className="mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">{analyze.summary}</p>
+                  </section>
+                  <ul className="flex flex-col gap-2">
+                    {rankedCards.map((v, i) => (
+                      <li key={v.placeId}>
+                        <button
+                          onMouseEnter={() => setHoveredId(v.placeId)}
+                          onMouseLeave={() => setHoveredId(null)}
+                          onClick={() => setSelectedId(v.placeId)}
+                          className={`flex w-full gap-2 rounded-xl border p-2 text-left transition ${
+                            hoveredId === v.placeId
+                              ? "border-orange-400 bg-orange-50 dark:border-orange-600 dark:bg-orange-950"
+                              : "border-neutral-200 hover:border-neutral-400 dark:border-neutral-700 dark:hover:border-neutral-500"
+                          }`}
+                        >
+                          <span className="shrink-0 text-sm font-bold text-neutral-400">{i + 1}</span>
+                          {v.photoName && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={`/api/place-photo?name=${encodeURIComponent(v.photoName)}&w=512`}
+                              alt=""
+                              className="h-14 w-14 shrink-0 rounded object-cover"
+                            />
+                          )}
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-medium">
+                              {v.name}
+                              {scoreOf(v.placeId) && (
+                                <span className="ml-1 text-xs font-normal text-neutral-500">
+                                  {scoreOf(v.placeId)!.score.toFixed(1)}
                                 </span>
-                              );
-                            })}
-                          </p>
-                        </div>
+                              )}
+                            </span>
+                            <span className="mt-0.5 flex flex-wrap gap-1">
+                              {v.travelMinutes.map((t) => {
+                                const limit = people.find((p) => p.id === t.personId)?.timeMinutes;
+                                const over = t.minutes != null && limit != null && t.minutes > limit;
+                                return (
+                                  <span
+                                    key={t.personId}
+                                    className={`rounded-full px-1.5 py-px text-[10px] ${over ? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300" : "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"}`}
+                                  >
+                                    {t.label}: {t.minutes != null ? `${Math.round(t.minutes)}m` : "—"}
+                                  </span>
+                                );
+                              })}
+                            </span>
+                          </span>
+                        </button>
                       </li>
                     ))}
                   </ul>
-                  {venues.length > 0 && (
-                    <button
-                      onClick={() => void analyze()}
-                      disabled={analyzeLoading}
-                      className="mt-3 w-full rounded-full bg-orange-600 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                    >
-                      {analyzeLoading ? "AI ranking…" : "AI-rank these spots"}
-                    </button>
-                  )}
                 </>
               )}
-            </section>
-          )}
 
-          {analyzeResult && (
-            <section className="rounded-lg border border-orange-200 bg-orange-50 p-3">
-              <p className="text-xs font-semibold tracking-wider text-orange-800 uppercase">AI verdict</p>
-              <p className="mt-1 text-sm font-semibold">{analyzeResult.winner.name} ({analyzeResult.winner.score.toFixed(1)})</p>
-              <p className="mt-0.5 text-xs text-neutral-700">{analyzeResult.winner.why}</p>
-              <p className="mt-2 text-xs text-neutral-700">{analyzeResult.summary}</p>
-              <ul className="mt-2 space-y-1">
-                {analyzeResult.backups.map((b) => (
-                  <li key={b.name} className="text-xs text-neutral-600">
-                    <strong>{b.name}</strong> ({b.score.toFixed(1)}) — {b.why}
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 text-[10px] text-neutral-400">Ranking cost: ${analyzeResult.costUsd.toFixed(4)}</p>
-            </section>
+              {!running && !analyze && venues && venues.length === 0 && (
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">No places found inside the common area.</p>
+              )}
+              {!running && !analyze && venues && venues.length > 0 && (
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">Places found — AI ranking…</p>
+              )}
+            </>
           )}
         </aside>
 
         <main className="relative min-w-0 flex-1">
-          {/* z-0 + isolate keeps Google Maps canvas markers below UI popovers */}
-          <div className="relative z-0 isolate h-full w-full overflow-hidden bg-neutral-200">
+          <div className="relative z-0 isolate h-full w-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
             <EmberMap
               people={people}
               polygons={result?.polygons ?? []}
               intersection={result?.intersection ?? null}
               intersectionAreaKm2={result?.intersectionAreaKm2 ?? null}
               partial={partialShown}
-              mode={mode}
+              mode={theme}
+              fitKey={fitKey}
+              pins={pins}
+              hoveredPinId={hoveredId}
+              onPinClick={setSelectedId}
             />
             {!process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY && (
               <div className="absolute inset-0 flex items-center justify-center">
-                <p className="max-w-sm rounded-lg bg-white p-4 text-center text-sm text-neutral-600 shadow">
-                  Set <code className="rounded bg-neutral-100 px-1">NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code> in
+                <p className="max-w-sm rounded-lg bg-white p-4 text-center text-sm text-neutral-600 shadow dark:bg-neutral-900 dark:text-neutral-300">
+                  Set <code className="rounded bg-neutral-100 px-1 dark:bg-neutral-800">NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code> in
                   .env.local to load the map.
                 </p>
               </div>
             )}
           </div>
+          <button
+            onClick={() => setShowList((v) => !v)}
+            className="absolute bottom-4 left-4 z-40 rounded-full bg-neutral-900 px-4 py-2 text-sm font-semibold text-white shadow-lg md:hidden dark:bg-white dark:text-neutral-900"
+          >
+            {showList ? "Show map" : "Show list"}
+          </button>
+          {/* Sibling of the z-0 isolated map container: always above every map pane/pin. */}
+          <ReceiptPill />
         </main>
       </div>
     </div>

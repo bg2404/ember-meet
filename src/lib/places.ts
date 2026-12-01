@@ -204,11 +204,19 @@ export async function autocomplete(input: string, sessionToken?: string): Promis
     .filter((s): s is AutocompleteSuggestion => s !== null);
 }
 
-export async function placeDetails(placeId: string): Promise<{ name: string; lat: number; lng: number; formattedAddress?: string } | null> {
+export async function placeDetails(
+  placeId: string,
+): Promise<{
+  name: string;
+  lat: number;
+  lng: number;
+  formattedAddress?: string;
+  photoNames: string[];
+} | null> {
   const res = await fetch(`${PLACES_BASE}/places/${encodeURIComponent(placeId)}`, {
     headers: {
       "X-Goog-Api-Key": apiKey(),
-      "X-Goog-FieldMask": "displayName,formattedAddress,location",
+      "X-Goog-FieldMask": "displayName,formattedAddress,location,photos",
     },
   });
   if (!res.ok) throw new Error(`Place details failed (${res.status})`);
@@ -217,7 +225,13 @@ export async function placeDetails(placeId: string): Promise<{ name: string; lat
   const lat = data.location?.latitude;
   const lng = data.location?.longitude;
   if (!name || !lat || !lng) return null;
-  return { name, lat, lng, formattedAddress: data.formattedAddress };
+  return {
+    name,
+    lat,
+    lng,
+    formattedAddress: data.formattedAddress,
+    photoNames: (data.photos ?? []).map((p) => p.name).filter((n): n is string => Boolean(n)),
+  };
 }
 
 // ---------------------------------------------------------------------------

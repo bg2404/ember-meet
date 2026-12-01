@@ -112,7 +112,13 @@ export async function POST(req: NextRequest) {
           cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe },
           maxTokens: 1024,
         });
-        return { scores: result.data.scores ?? [], costUsd: result.costUsd, cached: result.cached, batch: i };
+        return {
+          scores: result.data.scores ?? [],
+          costUsd: result.costUsd,
+          cached: result.cached,
+          batch: i,
+          usage: result.usage,
+        };
       }),
     );
     const allScores = stage1.flatMap((s) => s.scores);
@@ -153,6 +159,22 @@ export async function POST(req: NextRequest) {
       backups: stage2.data.backups ?? [],
       summary: stage2.data.summary,
       stage1Scores: ranked,
+      calls: [
+        ...stage1.map((s) => ({
+          route: "/api/analyze:stage1",
+          promptTokens: s.usage.promptTokens,
+          completionTokens: s.usage.completionTokens,
+          cachedInputTokens: s.usage.cachedInputTokens,
+          costUsd: s.costUsd,
+        })),
+        {
+          route: "/api/analyze:stage2",
+          promptTokens: stage2.usage.promptTokens,
+          completionTokens: stage2.usage.completionTokens,
+          cachedInputTokens: stage2.usage.cachedInputTokens,
+          costUsd: stage2.costUsd,
+        },
+      ],
       costUsd: totalCost,
       spend: spendStatus(),
       cached: stage1.every((s) => s.cached) && stage2.cached,
