@@ -64,16 +64,16 @@ export function PersonAutocomplete({ label, onSelect }: Props) {
         }}
         onFocus={() => suggestions.length && setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
-        className="w-full min-w-0 rounded border border-neutral-300 px-2 py-1 text-sm"
+        className="w-full min-w-0 rounded border border-neutral-300 px-2 py-1 text-sm dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
         aria-label="Search person's place"
         placeholder="Search a place…"
       />
       {open && suggestions.length > 0 && (
-        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-lg">
+        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
           {suggestions.map((s) => (
             <li key={s.placeId}>
               <button
-                className="block w-full px-2 py-1.5 text-left text-xs text-neutral-800 hover:bg-neutral-100"
+                className="block w-full px-2 py-1.5 text-left text-xs text-neutral-800 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(s)}
               >

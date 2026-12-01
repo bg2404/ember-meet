@@ -56,6 +56,7 @@ interface Props {
   fitKey: number;
   pins: MapPin[];
   hoveredPinId: string | null;
+  selectedPinId: string | null;
   onPinClick: (placeId: string) => void;
 }
 
@@ -106,17 +107,18 @@ function personIcon(color: string, letter: string, label: string): google.maps.I
 }
 
 /** Ranked venue score pill: winner is a dark highlight, finalists compact. */
-function scorePillIcon(score: number, isWinner: boolean): google.maps.Icon {
+function scorePillIcon(score: number, isWinner: boolean, active = false): google.maps.Icon {
   const text = `${isWinner ? "✦ " : ""}${Math.round(score)}`;
-  const width = isWinner ? 52 : 42;
-  const height = isWinner ? 26 : 22;
-  const fill = isWinner ? "#188038" : "#ffffff";
-  const textFill = isWinner ? "#ffffff" : "#333333";
-  const stroke = isWinner ? "#188038" : "#9aa0a6";
+  const width = active ? 60 : isWinner ? 52 : 42;
+  const height = active ? 32 : isWinner ? 26 : 22;
+  const fill = active ? "#ea580c" : isWinner ? "#188038" : "#ffffff";
+  const textFill = active || isWinner ? "#ffffff" : "#333333";
+  const stroke = active ? "#c2410c" : isWinner ? "#188038" : "#9aa0a6";
+  const fontWeight = active ? "bold" : "bold";
   const cx = width / 2;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height + 7}" viewBox="0 0 ${width} ${height + 7}">`
     + `<rect x="1" y="1" width="${width - 2}" height="${height - 2}" rx="${height / 2}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`
-    + `<text x="${cx}" y="${height / 2 + 5}" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="bold" fill="${textFill}">${text}</text>`
+    + `<text x="${cx}" y="${height / 2 + 6}" text-anchor="middle" font-family="Arial,sans-serif" font-size="${active ? 15 : 13}" font-weight="${fontWeight}" fill="${textFill}">${text}</text>`
     + `<path d="M ${cx - 4} ${height} L ${cx + 4} ${height} L ${cx} ${height + 6} Z" fill="${stroke}"/>`
     + `</svg>`;
   return {
@@ -162,6 +164,7 @@ export function EmberMap({
   fitKey,
   pins,
   hoveredPinId,
+  selectedPinId,
   onPinClick,
 }: Props) {
   const modeRef = useRef(mode);
@@ -329,17 +332,28 @@ export function EmberMap({
     pinsRef.current.forEach((m) => m.setMap(null));
     pinsRef.current = [];
     pins.forEach((pin) => {
+      const active = pin.placeId === hoveredPinId || pin.placeId === selectedPinId;
       const marker = new google.maps.Marker({
         position: { lat: pin.lat, lng: pin.lng },
         map,
         title: pin.name,
-        icon: scorePillIcon(pin.score, pin.isWinner),
-        zIndex: pin.isWinner || hoveredPinId === pin.placeId ? 1000 : 100 + (100 - pin.rank),
+        icon: scorePillIcon(pin.score, pin.isWinner, active),
+        zIndex: active ? 1000 : pin.isWinner ? 900 : 100 + (100 - pin.rank),
       });
       pinsRef.current.push(marker);
       marker.addListener("click", () => onPinClickRef.current(pin.placeId));
     });
-  }, [pins, hoveredPinId, mapReady]);
+  }, [pins, hoveredPinId, selectedPinId, mapReady]);
+
+  // Keep the selected venue in view when its sheet opens.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !selectedPinId) return;
+    const pin = pins.find((p) => p.placeId === selectedPinId);
+    if (!pin) return;
+    map.panTo({ lat: pin.lat, lng: pin.lng });
+    map.setZoom(Math.max(map.getZoom() ?? 12, 13));
+  }, [selectedPinId, pins, mapReady]);
 
   return <div ref={containerRef} data-testid="ember-map" className="absolute inset-0 h-full w-full" />;
 }

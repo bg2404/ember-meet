@@ -66,9 +66,7 @@ function loadSavedPresets(): SavedPreset[] {
 export default function Page() {
   const [people, setPeople] = useState<Person[]>(() => presetToPeople(PRESETS[0]));
   const [activePreset, setActivePreset] = useState<string>(PRESETS[0].id);
-  const [theme, setTheme] = useState<MapMode>(() =>
-    typeof localStorage !== "undefined" && localStorage.getItem("ember-theme") === "dark" ? "dark" : "light",
-  );
+  const [theme, setTheme] = useState<MapMode>("light");
   const [result, setResult] = useState<IsochroneResponse | null>(null);
   const [showPartial, setShowPartial] = useState(false);
   const [fitKey, setFitKey] = useState(0);
@@ -106,8 +104,23 @@ export default function Page() {
 
   useEffect(() => {
     setSavedPresets(loadSavedPresets());
+    // Read persisted theme after mount (avoids SSR hydration mismatch).
+    const saved = localStorage.getItem("ember-theme");
+    if (saved === "light" || saved === "dark" || saved === "satellite") setTheme(saved);
+  }, []);
+
+  useEffect(() => {
     localStorage.setItem("ember-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (!newPresetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNewPresetOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [newPresetOpen]);
 
   const runFlow = useCallback(async (current: Person[], vibeStr: string, mustHavesStr: string) => {
     abortRef.current?.abort();
@@ -809,7 +822,7 @@ export default function Page() {
             </div>
           )}
           <div className="absolute top-3 left-3 z-40 flex max-w-[min(100%-210px,720px)] items-center gap-1.5 overflow-x-auto rounded-full bg-white/90 p-1.5 shadow-lg backdrop-blur dark:bg-neutral-900/90">
-            <span className="shrink-0 pr-1 pl-1.5 text-sm font-bold tracking-tight whitespace-nowrap">EmberMeet</span>
+            <span className="hidden shrink-0 pr-1 pl-1.5 text-sm font-bold tracking-tight whitespace-nowrap md:inline">EmberMeet</span>
             {PRESETS.map((preset) => (
               <button
                 key={preset.id}
@@ -836,41 +849,39 @@ export default function Page() {
                 {preset.name}
               </button>
             ))}
-            <div className="relative shrink-0">
-              <button
-                onClick={() => setNewPresetOpen((v) => !v)}
-                className="rounded-full border border-dashed border-neutral-400 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-neutral-600 hover:border-neutral-900 dark:border-neutral-600 dark:text-neutral-300 dark:hover:border-white"
-              >
-                + New preset
-              </button>
-              {newPresetOpen && (
-                <>
-                  <button aria-label="Close" className="fixed inset-0 z-10 cursor-default" onClick={() => setNewPresetOpen(false)} />
-                  <div className="absolute left-0 z-20 mt-2 w-64 rounded-xl border border-neutral-200 bg-white p-3 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
-                    <input
-                      value={newPresetName}
-                      onChange={(e) => setNewPresetName(e.target.value)}
-                      placeholder="Preset name"
-                      className="w-full rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
-                    />
-                    <button
-                      onClick={saveCurrentPreset}
-                      className="mt-2 w-full rounded-full bg-neutral-900 py-1.5 text-xs font-semibold text-white dark:bg-white dark:text-neutral-900"
-                    >
-                      Save current setup
-                    </button>
-                    <button
-                      onClick={() => void aiNewPreset()}
-                      disabled={planBusy}
-                      className="mt-1.5 w-full rounded-full bg-orange-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                    >
-                      {planBusy ? "Inventing…" : "AI: invent a preset"}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            <button
+              onClick={() => setNewPresetOpen((v) => !v)}
+              className="shrink-0 rounded-full border border-dashed border-neutral-400 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-neutral-600 hover:border-neutral-900 dark:border-neutral-600 dark:text-neutral-300 dark:hover:border-white"
+            >
+              + New preset
+            </button>
           </div>
+          {newPresetOpen && (
+            <>
+              <button aria-label="Close" className="fixed inset-0 z-40 cursor-default" onClick={() => setNewPresetOpen(false)} />
+              <div className="absolute top-16 left-3 z-50 w-64 rounded-xl border border-neutral-200 bg-white p-3 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
+                <input
+                  value={newPresetName}
+                  onChange={(e) => setNewPresetName(e.target.value)}
+                  placeholder="Preset name"
+                  className="w-full rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
+                />
+                <button
+                  onClick={saveCurrentPreset}
+                  className="mt-2 w-full rounded-full bg-neutral-900 py-1.5 text-xs font-semibold text-white dark:bg-white dark:text-neutral-900"
+                >
+                  Save current setup
+                </button>
+                <button
+                  onClick={() => void aiNewPreset()}
+                  disabled={planBusy}
+                  className="mt-1.5 w-full rounded-full bg-orange-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {planBusy ? "Inventing…" : "AI: invent a preset"}
+                </button>
+              </div>
+            </>
+          )}
           <div className="absolute top-3 right-3 z-40 flex shrink-0 items-center gap-1 rounded-full bg-white/90 p-1 shadow-lg backdrop-blur dark:bg-neutral-900/90" role="tablist" aria-label="Map layer">
             {(["light", "dark", "satellite"] as MapMode[]).map((m) => (
               <button
@@ -905,7 +916,11 @@ export default function Page() {
               fitKey={fitKey}
               pins={pins}
               hoveredPinId={hoveredId}
-              onPinClick={setSelectedId}
+              selectedPinId={selectedId}
+              onPinClick={(id) => {
+                setSelectedId(id);
+                setSidebarOpen(true);
+              }}
             />
             {!process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY && (
               <div className="absolute inset-0 flex items-center justify-center">
