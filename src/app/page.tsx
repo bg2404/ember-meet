@@ -27,6 +27,12 @@ interface SavedPreset {
 
 type Stage = "idle" | "reach" | "places" | "analyze" | "done";
 
+function priceSymbol(level: string): string {
+  const normalized = level.replace("PRICE_LEVEL_", "");
+  const count = { FREE: 0, CHEAP: 1, MODERATE: 2, EXPENSIVE: 3, VERY_EXPENSIVE: 4 }[normalized] ?? 0;
+  return count === 0 ? "Free" : "$".repeat(count);
+}
+
 const STAGE_LABEL: Record<Stage, string> = {
   idle: "",
   reach: "Finding common ground…",
@@ -73,7 +79,7 @@ export default function Page() {
   const [planLoading, setPlanLoading] = useState(false);
   const [undoStack, setUndoStack] = useState<{ people: Person[]; vibe: string; label: string }[]>([]);
   const [editOpen, setEditOpen] = useState(false);
-  const [showList, setShowList] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [savedPresets, setSavedPresets] = useState<SavedPreset[]>([]);
   const [newPresetOpen, setNewPresetOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
@@ -382,100 +388,17 @@ export default function Page() {
   }, [venues, analyze]);
 
   return (
-    <div className={`${dark ? "dark" : ""} flex h-screen w-screen flex-col bg-stone-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100`}>
-      <header className="z-30 flex items-center gap-3 border-b border-neutral-200 bg-white px-4 py-2 dark:border-neutral-800 dark:bg-neutral-900">
-        <h1 className="shrink-0 text-lg font-bold tracking-tight">EmberMeet</h1>
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-          {PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              onClick={() => applyPreset(preset.id)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
-                activePreset === preset.id
-                  ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-900"
-                  : "border-neutral-300 text-neutral-700 hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-500"
-              }`}
-            >
-              {preset.name}
-            </button>
-          ))}
-          {savedPresets.map((preset) => (
-            <button
-              key={preset.id}
-              onClick={() => applyPreset(preset.id)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
-                activePreset === preset.id
-                  ? "border-orange-600 bg-orange-600 text-white"
-                  : "border-orange-300 text-orange-700 hover:border-orange-500 dark:border-orange-700 dark:text-orange-300"
-              }`}
-            >
-              {preset.name}
-            </button>
-          ))}
-          <div className="relative shrink-0">
-            <button
-              onClick={() => setNewPresetOpen((v) => !v)}
-              className="rounded-full border border-dashed border-neutral-400 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:border-neutral-900 dark:border-neutral-600 dark:text-neutral-300 dark:hover:border-white"
-            >
-              + New preset
-            </button>
-            {newPresetOpen && (
-              <>
-                <button aria-label="Close" className="fixed inset-0 z-10 cursor-default" onClick={() => setNewPresetOpen(false)} />
-                <div className="absolute left-0 z-20 mt-2 w-64 rounded-xl border border-neutral-200 bg-white p-3 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
-                  <input
-                    value={newPresetName}
-                    onChange={(e) => setNewPresetName(e.target.value)}
-                    placeholder="Preset name"
-                    className="w-full rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
-                  />
-                  <button
-                    onClick={saveCurrentPreset}
-                    className="mt-2 w-full rounded-full bg-neutral-900 py-1.5 text-xs font-semibold text-white dark:bg-white dark:text-neutral-900"
-                  >
-                    Save current setup
-                  </button>
-                  <button
-                    onClick={() => void aiNewPreset()}
-                    disabled={planBusy}
-                    className="mt-1.5 w-full rounded-full bg-orange-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                  >
-                    {planBusy ? "Inventing…" : "AI: invent a preset"}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1 rounded-full bg-neutral-100 p-1 dark:bg-neutral-800" role="tablist" aria-label="Map layer">
-          {(["light", "dark", "satellite"] as MapMode[]).map((m) => (
-            <button
-              key={m}
-              role="tab"
-              aria-selected={theme === m}
-              onClick={() => setTheme(m)}
-              className={`rounded-full px-3 py-1 text-xs font-medium capitalize transition ${
-                theme === m ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white"
-              }`}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-      </header>
-
-      {running && (
-        <div className="relative z-30 h-0.5 bg-transparent" aria-hidden>
-          <div className="h-full bg-orange-500 transition-all duration-500" style={{ width: `${progress}%` }} />
-        </div>
-      )}
-
-      <div className="flex min-h-0 flex-1">
-        <aside
-          className={`${
-            showList ? "flex" : "hidden"
-          } w-full flex-col gap-4 overflow-y-auto border-r border-neutral-200 bg-white p-4 md:flex md:w-[408px] md:shrink-0 dark:border-neutral-800 dark:bg-neutral-900`}
+    <div className={`${dark ? "dark" : ""} flex h-dvh w-full bg-stone-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100`}>
+      <aside
+        className={`${sidebarOpen ? "flex" : "hidden"} relative fixed inset-0 z-30 w-full flex-col gap-4 overflow-y-auto border-r border-neutral-200 bg-white p-4 md:static md:z-auto md:w-[408px] md:shrink-0 dark:border-neutral-800 dark:bg-neutral-900`}
+      >
+        <button
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Collapse sidebar"
+          className="absolute top-3 right-2 z-40 flex h-6 w-6 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs text-neutral-500 shadow hover:text-neutral-900 md:-right-3 md:top-24 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:text-white"
         >
+          {"\u203A"}
+        </button>
           {selectedVenue ? (
             <DetailSheet
               venue={selectedVenue}
@@ -524,12 +447,12 @@ export default function Page() {
                     title={`${person.label} — ${person.costing}, ${person.timeMinutes} min`}
                   >
                     <span
-                      className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold whitespace-nowrap text-white"
                       style={{ backgroundColor: PERSON_COLORS[i % PERSON_COLORS.length] }}
                     >
                       {String.fromCharCode(65 + i)}
                     </span>
-                    {COSTING_LABELS.find((c) => c.value === person.costing)?.label}
+                    <span className="font-medium whitespace-nowrap">{person.label}</span>
                     <span className="text-neutral-500 dark:text-neutral-400">{person.timeMinutes}m</span>
                   </button>
                 ))}
@@ -634,7 +557,23 @@ export default function Page() {
 
               {error && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>}
 
-              {running && <p className="text-xs text-neutral-500 dark:text-neutral-400">{STAGE_LABEL[stage]}</p>}
+              {running && (
+                <>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">{STAGE_LABEL[stage]}</p>
+                  <ul className="flex flex-col gap-2" aria-label="Loading">
+                    {[0, 1, 2].map((n) => (
+                      <li key={n} className="flex animate-pulse gap-2 rounded-xl border border-neutral-200 p-2 dark:border-neutral-700">
+                        <span className="min-w-0 flex-1 space-y-2">
+                          <span className="block h-4 w-2/3 rounded bg-neutral-200 dark:bg-neutral-700" />
+                          <span className="block h-3 w-1/2 rounded bg-neutral-200 dark:bg-neutral-700" />
+                          <span className="block h-3 w-1/3 rounded bg-neutral-200 dark:bg-neutral-700" />
+                        </span>
+                        <span className="h-14 w-14 shrink-0 rounded bg-neutral-200 dark:bg-neutral-700" />
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
 
               {result && (
                 <section className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-700">
@@ -684,23 +623,21 @@ export default function Page() {
                           }`}
                         >
                           <span className="shrink-0 text-sm font-bold text-neutral-400">{i + 1}</span>
-                          {v.photoName && (
-                            <SafePhoto
-                              photoName={v.photoName}
-                              name={v.name}
-                              width={512}
-                              className="h-14 w-14 shrink-0 rounded object-cover"
-                              tileClassName="h-14 w-14"
-                            />
-                          )}
-                          <span className="min-w-0">
+                          <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-medium">
                               {v.name}
                               {scoreOf(v.placeId) && (
-                                <span className="ml-1 text-xs font-normal text-neutral-500">
-                                  {scoreOf(v.placeId)!.score.toFixed(1)}
+                                <span className="ml-1 rounded-full bg-orange-100 px-1.5 py-px text-[10px] font-bold text-orange-800 dark:bg-orange-900 dark:text-orange-200">
+                                  ✦ {scoreOf(v.placeId)!.score.toFixed(1)}
                                 </span>
                               )}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-neutral-500 dark:text-neutral-400">
+                              {v.rating ? `${v.rating.toFixed(1)}★ · ${v.userRatingCount?.toLocaleString() ?? 0} reviews` : "No rating"}
+                              {v.priceLevel && ` · ${priceSymbol(v.priceLevel)}`}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] normal-case line-clamp-2 text-neutral-600 italic dark:text-neutral-300">
+                              {whyOf(v.placeId) ?? scoreOf(v.placeId)?.oneLine ?? ""}
                             </span>
                             <span className="mt-0.5 flex flex-wrap gap-1">
                               {v.travelMinutes.map((t) => {
@@ -717,6 +654,15 @@ export default function Page() {
                               })}
                             </span>
                           </span>
+                          {v.photoName && (
+                            <SafePhoto
+                              photoName={v.photoName}
+                              name={v.name}
+                              width={512}
+                              className="h-16 w-16 shrink-0 self-center rounded object-cover"
+                              tileClassName="h-16 w-16"
+                            />
+                          )}
                         </button>
                       </li>
                     ))}
@@ -735,6 +681,97 @@ export default function Page() {
         </aside>
 
         <main className="relative min-w-0 flex-1">
+          {running && (
+            <div className="absolute top-0 right-0 left-0 z-40 h-0.5" aria-hidden>
+              <div className="h-full bg-orange-500 transition-all duration-500" style={{ width: `${progress}%` }} />
+            </div>
+          )}
+          <div className="absolute top-3 left-3 z-40 flex max-w-[min(100%-190px,720px)] items-center gap-1.5 overflow-x-auto rounded-full bg-white/90 p-1.5 shadow-lg backdrop-blur dark:bg-neutral-900/90">
+            <span className="shrink-0 pr-1 pl-1.5 text-sm font-bold tracking-tight whitespace-nowrap">EmberMeet</span>
+            {PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                onClick={() => applyPreset(preset.id)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+                  activePreset === preset.id
+                    ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-900"
+                    : "border-neutral-300 text-neutral-700 hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-500"
+                }`}
+              >
+                {preset.name}
+              </button>
+            ))}
+            {savedPresets.map((preset) => (
+              <button
+                key={preset.id}
+                onClick={() => applyPreset(preset.id)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+                  activePreset === preset.id
+                    ? "border-orange-600 bg-orange-600 text-white"
+                    : "border-orange-300 text-orange-700 hover:border-orange-500 dark:border-orange-700 dark:text-orange-300"
+                }`}
+              >
+                {preset.name}
+              </button>
+            ))}
+            <div className="relative shrink-0">
+              <button
+                onClick={() => setNewPresetOpen((v) => !v)}
+                className="rounded-full border border-dashed border-neutral-400 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-neutral-600 hover:border-neutral-900 dark:border-neutral-600 dark:text-neutral-300 dark:hover:border-white"
+              >
+                + New preset
+              </button>
+              {newPresetOpen && (
+                <>
+                  <button aria-label="Close" className="fixed inset-0 z-10 cursor-default" onClick={() => setNewPresetOpen(false)} />
+                  <div className="absolute left-0 z-20 mt-2 w-64 rounded-xl border border-neutral-200 bg-white p-3 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
+                    <input
+                      value={newPresetName}
+                      onChange={(e) => setNewPresetName(e.target.value)}
+                      placeholder="Preset name"
+                      className="w-full rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
+                    />
+                    <button
+                      onClick={saveCurrentPreset}
+                      className="mt-2 w-full rounded-full bg-neutral-900 py-1.5 text-xs font-semibold text-white dark:bg-white dark:text-neutral-900"
+                    >
+                      Save current setup
+                    </button>
+                    <button
+                      onClick={() => void aiNewPreset()}
+                      disabled={planBusy}
+                      className="mt-1.5 w-full rounded-full bg-orange-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                    >
+                      {planBusy ? "Inventing…" : "AI: invent a preset"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="absolute top-3 right-3 z-40 flex shrink-0 items-center gap-1 rounded-full bg-white/90 p-1 shadow-lg backdrop-blur dark:bg-neutral-900/90" role="tablist" aria-label="Map layer">
+            {(["light", "dark", "satellite"] as MapMode[]).map((m) => (
+              <button
+                key={m}
+                role="tab"
+                aria-selected={theme === m}
+                onClick={() => setTheme(m)}
+                className={`rounded-full px-3 py-1 text-xs font-medium capitalize transition ${
+                  theme === m ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+          {!sidebarOpen && (
+            <button
+              onClick={() => setSidebarOpen(true)}
+              className="absolute top-16 left-3 z-40 rounded-full bg-neutral-900 px-3.5 py-2 text-sm font-semibold whitespace-nowrap text-white shadow-lg dark:bg-white dark:text-neutral-900"
+            >
+              {"\u2261"} EmberMeet
+            </button>
+          )}
           <div className="relative z-0 isolate h-full w-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
             <EmberMap
               people={people}
@@ -757,16 +794,9 @@ export default function Page() {
               </div>
             )}
           </div>
-          <button
-            onClick={() => setShowList((v) => !v)}
-            className="absolute bottom-4 left-4 z-40 rounded-full bg-neutral-900 px-4 py-2 text-sm font-semibold text-white shadow-lg md:hidden dark:bg-white dark:text-neutral-900"
-          >
-            {showList ? "Show map" : "Show list"}
-          </button>
           {/* Sibling of the z-0 isolated map container: always above every map pane/pin. */}
           <ReceiptPill />
         </main>
-      </div>
     </div>
   );
 }

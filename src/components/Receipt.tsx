@@ -45,7 +45,7 @@ export function ReceiptPill() {
     <>
       <button
         onClick={() => setOpen((v) => !v)}
-        className="absolute right-16 bottom-4 z-50 rounded-full bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white shadow-lg dark:bg-white dark:text-neutral-900"
+        className="absolute right-16 bottom-4 z-50 rounded-full bg-neutral-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white shadow-lg dark:bg-white dark:text-neutral-900"
       >
         {data ? `$${data.spentUsd.toFixed(4)} / $10` : "Muse Ember $"}
       </button>
