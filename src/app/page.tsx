@@ -156,10 +156,10 @@ export default function Page() {
       }
 
       setStage("places");
-      // Keep the query grounded in food/drink so specific vibes still return
-      // venues. On a partial overlap, only the included group's travel
+      // On a partial overlap, only the included group's travel
       // minutes are meaningful.
-      const query = `${vibeStr} ${mustHavesStr} restaurant bar cafe`.trim();
+      const specificQuery = [vibeStr, mustHavesStr].filter(Boolean).join(" ").trim();
+      const query = specificQuery || "restaurants cafes bars";
       const reachable = iso.intersection
         ? current
         : current.filter((p) => iso.partial?.includedIds.includes(p.id));
@@ -171,7 +171,17 @@ export default function Page() {
       });
       const placesData = (await placesRes.json()) as { venues?: VenueResult[]; error?: string };
       if (!placesRes.ok) throw new Error(placesData.error ?? `Places search failed (${placesRes.status})`);
-      const found = placesData.venues ?? [];
+      let found = placesData.venues ?? [];
+      if (specificQuery && found.length === 0) {
+        const retryRes = await fetch("/api/places", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ geometry, people: reachable, query: "restaurants cafes bars" }),
+          signal,
+        });
+        const retryData = (await retryRes.json()) as { venues?: VenueResult[]; error?: string };
+        if (retryRes.ok && retryData.venues) found = retryData.venues;
+      }
       setVenues(found);
       setProgress(65);
       if (found.length === 0) {
@@ -431,14 +441,24 @@ export default function Page() {
       .map((placeId, i) => {
         const v = venues.find((x) => x.placeId === placeId);
         if (!v) return null;
-        const score = analyze?.stage1Scores.find((s) => s.placeId === placeId)?.score ?? 0;
-        return { placeId, lat: v.lat, lng: v.lng, rank: i + 1, name: v.name, score, isWinner: placeId === winnerId };
+        const isWinner = placeId === winnerId;
+        const score = isWinner && analyze?.winner.score != null
+          ? analyze.winner.score
+          : analyze?.stage1Scores.find((s) => s.placeId === placeId)?.score ?? 0;
+        return { placeId, lat: v.lat, lng: v.lng, rank: i + 1, name: v.name, score, isWinner };
       })
       .filter((p): p is NonNullable<typeof p> => p !== null);
   }, [venues, analyze]);
 
   const selectedVenue = venues?.find((v) => v.placeId === selectedId) ?? null;
-  const scoreOf = (placeId: string) => analyze?.stage1Scores.find((s) => s.placeId === placeId) ?? null;
+  const scoreOf = (placeId: string) => {
+    if (analyze?.winner.placeId === placeId) {
+      const stage1 = analyze?.stage1Scores?.find((s) => s.placeId === placeId);
+      if (stage1) return { ...stage1, score: analyze.winner.score };
+      return { score: analyze.winner.score, oneLine: analyze.winner.why };
+    }
+    return analyze?.stage1Scores.find((s) => s.placeId === placeId) ?? null;
+  };
   const whyOf = (placeId: string) =>
     placeId === analyze?.winner.placeId ? analyze.winner.why : analyze?.backups.find((b) => b.placeId === placeId)?.why ?? null;
   const toggleSaved = (placeId: string) => {
@@ -458,9 +478,21 @@ export default function Page() {
   const rankedCards = useMemo(() => {
     if (!venues) return [];
     const order = analyze?.stage1Scores?.map((s) => s.placeId) ?? venues.map((v) => v.placeId);
-    return order
+    const candidates = order
       .map((placeId) => venues.find((v) => v.placeId === placeId))
       .filter((v): v is VenueResult => Boolean(v));
+    const winnerId = analyze?.winner.placeId;
+    const scoreFor = (v: VenueResult) => {
+      if (v.placeId === winnerId) return analyze!.winner.score;
+      return analyze?.stage1Scores.find((s) => s.placeId === v.placeId)?.score ?? 0;
+    };
+    return [...candidates].sort((a, b) => {
+      const aIsWinner = a.placeId === winnerId;
+      const bIsWinner = b.placeId === winnerId;
+      if (aIsWinner && !bIsWinner) return -1;
+      if (!aIsWinner && bIsWinner) return 1;
+      return scoreFor(b) - scoreFor(a);
+    });
   }, [venues, analyze]);
 
   const filteredCards = useMemo(() => {
@@ -855,8 +887,7 @@ export default function Page() {
               <div className="h-full bg-orange-500 transition-all duration-500" style={{ width: `${progress}%` }} />
             </div>
           )}
-          <div className="absolute top-3 left-3 z-40 flex max-w-[min(100%-210px,720px)] items-center gap-1.5 overflow-x-auto rounded-full bg-white/90 p-1.5 shadow-lg backdrop-blur dark:bg-neutral-900/90">
-            <span className="hidden shrink-0 pr-1 pl-1.5 text-sm font-bold tracking-tight whitespace-nowrap md:inline">EmberMeet</span>
+          <div className="absolute top-3 left-3 z-40 flex max-w-[min(100%-220px,820px)] items-center gap-1.5 overflow-x-auto rounded-full bg-white/90 p-1.5 shadow-lg backdrop-blur dark:bg-neutral-900/90">
             {PRESETS.map((preset) => (
               <button
                 key={preset.id}
@@ -896,9 +927,10 @@ export default function Page() {
             ))}
             <button
               onClick={() => setNewPresetOpen((v) => !v)}
+              aria-label="New preset"
               className="shrink-0 rounded-full border border-dashed border-neutral-400 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-neutral-600 hover:border-neutral-900 dark:border-neutral-600 dark:text-neutral-300 dark:hover:border-white"
             >
-              + New preset
+              + New
             </button>
           </div>
           {newPresetOpen && (
@@ -978,6 +1010,27 @@ export default function Page() {
           </div>
           {/* Sibling of the z-0 isolated map container: always above every map pane/pin. */}
           <ReceiptPill />
+          <div
+            data-testid="map-legend"
+            className="absolute bottom-4 left-4 z-30 hidden sm:flex items-center gap-3 rounded-full border border-neutral-200 bg-white/90 px-3 py-1.5 text-xs shadow-md backdrop-blur dark:border-white/10 dark:bg-[#202124]/90 dark:text-neutral-200"
+          >
+            {people.map((p, i) => (
+              <span key={p.id} className="flex items-center gap-1.5 whitespace-nowrap">
+                <span
+                  aria-hidden
+                  className="inline-block h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: PERSON_COLORS[i % PERSON_COLORS.length] }}
+                />
+                <span>{`${p.name || p.label} ${p.timeMinutes}m`}</span>
+              </span>
+            ))}
+            {(result?.intersection || result?.partial) && (
+              <span className="flex items-center gap-1.5 whitespace-nowrap">
+                <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-[3px] bg-emerald-600" />
+                <span>Fair zone</span>
+              </span>
+            )}
+          </div>
         </main>
     </div>
   );

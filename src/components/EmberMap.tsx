@@ -16,6 +16,24 @@ export interface MapPin {
   isWinner: boolean;
 }
 
+const LIGHT_STYLE: google.maps.MapTypeStyle[] = [
+  { elementType: "geometry", stylers: [{ color: "#f5f5f5" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#f5f5f5" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#9e9e9e" }] },
+  { featureType: "poi", elementType: "labels.text.fill", stylers: [{ color: "#9e9e9e" }] },
+  { featureType: "poi.business", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.attraction", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.government", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.school", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.medical", stylers: [{ visibility: "off" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#c9e2ff" }] },
+  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#4e6d94" }] },
+  { featureType: "water", elementType: "labels.text.stroke", stylers: [{ color: "#c9e2ff" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#ffffff" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#dadada" }] },
+  { featureType: "road", elementType: "labels.text.fill", stylers: [{ color: "#9ca5b3" }] },
+];
+
 const DARK_STYLE: google.maps.MapTypeStyle[] = [
   { elementType: "geometry", stylers: [{ color: "#1d2c4f" }] },
   { elementType: "labels.text.stroke", stylers: [{ color: "#1d2c4f" }] },
@@ -24,6 +42,11 @@ const DARK_STYLE: google.maps.MapTypeStyle[] = [
   { featureType: "landscape.man_made", elementType: "geometry", stylers: [{ color: "#16304f" }] },
   { featureType: "landscape.natural", elementType: "geometry", stylers: [{ color: "#023e58" }] },
   { featureType: "poi", elementType: "labels.text.fill", stylers: [{ color: "#d59563" }] },
+  { featureType: "poi.business", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.attraction", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.government", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.school", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.medical", stylers: [{ visibility: "off" }] },
   { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#263c3f" }] },
   { featureType: "poi.park", elementType: "labels.text.fill", stylers: [{ color: "#6b9a78" }] },
   { featureType: "road", elementType: "geometry", stylers: [{ color: "#9ca5b3" }] },
@@ -66,7 +89,7 @@ function ringToPaths(ring: number[][]): google.maps.LatLngLiteral[] {
 
 function geometryToPolygons(
   geometry: IsoGeometry,
-  opts: { strokeColor: string; fillColor: string; fillOpacity: number; strokeWeight: number },
+  opts: { strokeColor: string; fillColor: string; fillOpacity: number; strokeWeight: number; strokeOpacity?: number },
 ): google.maps.Polygon[] {
   const polygons: google.maps.Polygon[] = [];
   const push = (rings: number[][][]) => {
@@ -107,18 +130,25 @@ function personIcon(color: string, letter: string, label: string): google.maps.I
 }
 
 /** Ranked venue score pill: winner is a dark highlight, finalists compact. */
-function scorePillIcon(score: number, isWinner: boolean, active = false): google.maps.Icon {
-  const text = `${isWinner ? "✦ " : ""}${Math.round(score)}`;
-  const width = active ? 60 : isWinner ? 52 : 42;
+function scorePillIcon(score: number, isWinner: boolean, active = false, label?: string): google.maps.Icon {
+  const showName = (isWinner || active) && Boolean(label);
+  const shortName = label ? (label.length > 20 ? `${label.slice(0, 19)}…` : label) : "";
+  const rawText = showName ? `✦ ${Math.round(score)}  ${shortName}` : `${isWinner ? "✦ " : ""}${Math.round(score)}`;
+  const text = escapeXml(rawText);
+  const fontSize = active ? 15 : 13;
   const height = active ? 32 : isWinner ? 26 : 22;
   const fill = active ? "#ea580c" : isWinner ? "#188038" : "#ffffff";
   const textFill = active || isWinner ? "#ffffff" : "#333333";
   const stroke = active ? "#c2410c" : isWinner ? "#188038" : "#9aa0a6";
-  const fontWeight = active ? "bold" : "bold";
+  // Estimate width from text length so the pill never clips the name.
+  const charWidth = fontSize * 0.58;
+  const width = showName
+    ? Math.ceil(rawText.length * charWidth) + 24
+    : active ? 60 : isWinner ? 52 : 42;
   const cx = width / 2;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height + 7}" viewBox="0 0 ${width} ${height + 7}">`
     + `<rect x="1" y="1" width="${width - 2}" height="${height - 2}" rx="${height / 2}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`
-    + `<text x="${cx}" y="${height / 2 + 6}" text-anchor="middle" font-family="Arial,sans-serif" font-size="${active ? 15 : 13}" font-weight="${fontWeight}" fill="${textFill}">${text}</text>`
+    + `<text x="${cx}" y="${height / 2 + 6}" text-anchor="middle" font-family="Arial,sans-serif" font-size="${fontSize}" font-weight="bold" fill="${textFill}">${text}</text>`
     + `<path d="M ${cx - 4} ${height} L ${cx + 4} ${height} L ${cx} ${height + 6} Z" fill="${stroke}"/>`
     + `</svg>`;
   return {
@@ -126,27 +156,6 @@ function scorePillIcon(score: number, isWinner: boolean, active = false): google
     scaledSize: new google.maps.Size(width, height + 7),
     anchor: new google.maps.Point(cx, height + 6),
   };
-}
-
-/** Dashed border tracing every ring (fill handled by the polygon itself). */
-function dashedBorders(geometry: IsoGeometry, color: string): google.maps.Polyline[] {
-  const lines: google.maps.Polyline[] = [];
-  const push = (rings: number[][][]) => {
-    rings.forEach((ring) => {
-      lines.push(
-        new google.maps.Polyline({
-          path: ringToPaths(ring),
-          strokeColor: color,
-          strokeWeight: 1.5,
-          strokeOpacity: 1,
-          icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 1, scale: 2.5 }, repeat: "10px" }],
-        }),
-      );
-    });
-  };
-  if (geometry.type === "Polygon") push(geometry.coordinates);
-  else geometry.coordinates.forEach(push);
-  return lines;
 }
 
 const sig = (value: unknown) => {
@@ -173,7 +182,6 @@ export function EmberMap({
   const mapRef = useRef<google.maps.Map | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const overlaysRef = useRef<google.maps.Polygon[]>([]);
-  const bordersRef = useRef<google.maps.Polyline[]>([]);
   const markersRef = useRef<google.maps.Marker[]>([]);
   const pinsRef = useRef<google.maps.Marker[]>([]);
   const infoRef = useRef<google.maps.InfoWindow | null>(null);
@@ -199,7 +207,7 @@ export function EmberMap({
         // JSON `styles` are ignored on vector maps; the raster renderer is
         // what honors them, so force RASTER to guarantee the dark theme.
         renderingType: google.maps.RenderingType.RASTER,
-        styles: initialMode === "dark" ? DARK_STYLE : [],
+        styles: initialMode === "dark" ? DARK_STYLE : LIGHT_STYLE,
         mapTypeId: initialMode === "satellite" ? google.maps.MapTypeId.SATELLITE : google.maps.MapTypeId.ROADMAP,
       });
       mapRef.current = map;
@@ -219,7 +227,7 @@ export function EmberMap({
       map.setMapTypeId(google.maps.MapTypeId.SATELLITE);
     } else {
       map.setMapTypeId(google.maps.MapTypeId.ROADMAP);
-      map.setOptions({ styles: mode === "dark" ? DARK_STYLE : [] });
+      map.setOptions({ styles: mode === "dark" ? DARK_STYLE : LIGHT_STYLE });
     }
   }, [mode, mapReady]);
 
@@ -262,26 +270,19 @@ export function EmberMap({
     if (!map || !mapReady) return;
     overlaysRef.current.forEach((p) => p.setMap(null));
     overlaysRef.current = [];
-    bordersRef.current.forEach((l) => l.setMap(null));
-    bordersRef.current = [];
     polygons.forEach((poly, index) => {
       // Polygons arrive in person order; color by position so this effect
       // never needs `people` (avoids redraws when people identity changes).
       const color = PERSON_COLORS[index % PERSON_COLORS.length] ?? "#888";
-      // Whisper-light fill; the dashed polyline carries the visible outline
-      // so overlapping people never muddy the map.
       geometryToPolygons(poly.geometry, {
         strokeColor: color,
         fillColor: color,
-        fillOpacity: 0.03,
-        strokeWeight: 0,
+        fillOpacity: 0.08,
+        strokeWeight: 1.5,
+        strokeOpacity: 0.75,
       }).forEach((polygon) => {
         polygon.setMap(map);
         overlaysRef.current.push(polygon);
-      });
-      dashedBorders(poly.geometry, color).forEach((line) => {
-        line.setMap(map);
-        bordersRef.current.push(line);
       });
     });
     const fairZoneColor = mode === "dark" ? "#81c995" : "#188038";
@@ -289,8 +290,8 @@ export function EmberMap({
       geometryToPolygons(geometry, {
         strokeColor: fairZoneColor,
         fillColor: fairZoneColor,
-        fillOpacity: 0.2,
-        strokeWeight: 3,
+        fillOpacity: 0.22,
+        strokeWeight: 2.5,
       }).forEach((polygon) => {
         polygon.setMap(map);
         overlaysRef.current.push(polygon);
@@ -337,7 +338,7 @@ export function EmberMap({
         position: { lat: pin.lat, lng: pin.lng },
         map,
         title: pin.name,
-        icon: scorePillIcon(pin.score, pin.isWinner, active),
+        icon: scorePillIcon(pin.score, pin.isWinner, active, pin.name),
         zIndex: active ? 1000 : pin.isWinner ? 900 : 100 + (100 - pin.rank),
       });
       pinsRef.current.push(marker);

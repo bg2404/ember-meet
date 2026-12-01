@@ -143,7 +143,7 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose, save
         </p>
       )}
 
-      <div className="flex-1 overflow-y-auto px-4 py-3">
+      <div className="flex-1 overflow-y-auto px-4 pt-3 pb-6">
         <h3 className="text-base font-bold">{venue.name}</h3>
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
           {venue.rating ? `${venue.rating}★ (${venue.userRatingCount ?? 0} reviews)` : "No rating"}
@@ -151,9 +151,9 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose, save
         </p>
 
         {why && (
-          <div className="mt-3 rounded-lg bg-orange-50 p-3 dark:bg-orange-950">
-            <p className="text-[11px] font-bold tracking-wider text-orange-800 uppercase dark:text-orange-300">
-              Why Muse Ember picked it
+          <div className="mt-3 rounded-xl border border-neutral-200/80 bg-neutral-50 p-3 dark:border-white/10 dark:bg-[#292a2d]">
+            <p className="text-[11px] font-bold tracking-wider text-amber-600 uppercase dark:text-amber-400">
+              ✦ Why Muse Ember picked it
             </p>
             <p className="mt-1 text-sm text-neutral-800 dark:text-neutral-200">{why}</p>
           </div>
@@ -184,7 +184,7 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose, save
         <ul className="mt-1.5 space-y-1.5">
           {venue.travelMinutes.map((t) => {
             const limit = people.find((p) => p.id === t.personId)?.timeMinutes;
-            const over = t.minutes != null && limit != null && t.minutes > limit;
+            const over = t.minutes != null && limit != null && Math.round(t.minutes) > limit;
             return (
               <li key={t.personId} className="flex items-center justify-between text-sm">
                 <span>{t.label}</span>
