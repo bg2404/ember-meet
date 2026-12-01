@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "EmberMeet — find the spot everyone can reach",
+  title: "EmberMeet — Fair-Travel Group Meetup Finder powered by Muse Ember",
   description:
-    "AI-first N-person road-network reachability and place discovery for Greater Miami & South Florida.",
+    "Find the one South Florida spot everyone can actually reach. Multi-person isochrone overlap on real road networks, Google Places search, and two-stage muse-ember-1.0 vision ranking for fair, group-ready venues.",
 };
 
 export default function RootLayout({
