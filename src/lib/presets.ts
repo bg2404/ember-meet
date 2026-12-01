@@ -1,0 +1,64 @@
+import type { Person } from "./types";
+
+export interface Preset {
+  id: string;
+  name: string;
+  people: Omit<Person, "id">[];
+}
+
+export const PRESETS: Preset[] = [
+  {
+    id: "date-night",
+    name: "Date night",
+    people: [
+      { label: "Sunset Harbour", lat: 25.8024, lng: -80.13, costing: "bicycle", timeMinutes: 25 },
+      { label: "Coral Gables", lat: 25.7215, lng: -80.2614, costing: "auto", timeMinutes: 16 },
+    ],
+  },
+  {
+    id: "mixed-commute",
+    name: "Mixed commute",
+    people: [
+      { label: "Brickell", lat: 25.7617, lng: -80.1918, costing: "pedestrian", timeMinutes: 22 },
+      { label: "Wynwood", lat: 25.8018, lng: -80.1997, costing: "bicycle", timeMinutes: 18 },
+      { label: "Key Biscayne", lat: 25.6955, lng: -80.1629, costing: "auto", timeMinutes: 17 },
+    ],
+  },
+  {
+    id: "suburb-brunch",
+    name: "Suburb brunch",
+    people: [
+      { label: "Doral", lat: 25.8151, lng: -80.278, costing: "auto", timeMinutes: 25 },
+      { label: "Pinecrest", lat: 25.6772, lng: -80.3064, costing: "auto", timeMinutes: 20 },
+      { label: "Brickell", lat: 25.7617, lng: -80.1918, costing: "bicycle", timeMinutes: 32 },
+    ],
+  },
+  {
+    id: "north-coast",
+    name: "North coast",
+    people: [
+      { label: "Fort Lauderdale", lat: 26.1224, lng: -80.1377, costing: "auto", timeMinutes: 20 },
+      { label: "Hollywood Beach", lat: 26.0119, lng: -80.1317, costing: "bicycle", timeMinutes: 18 },
+      { label: "Bal Harbour", lat: 25.8899, lng: -80.1301, costing: "auto", timeMinutes: 18 },
+    ],
+  },
+  {
+    id: "south-fl-crew",
+    name: "South FL crew",
+    people: [
+      { label: "South Beach", lat: 25.7825, lng: -80.13, costing: "bicycle", timeMinutes: 30 },
+      { label: "Doral", lat: 25.8151, lng: -80.278, costing: "auto", timeMinutes: 26 },
+      { label: "Aventura", lat: 25.961, lng: -80.1367, costing: "auto", timeMinutes: 26 },
+      { label: "South Miami", lat: 25.7334, lng: -80.2573, costing: "auto", timeMinutes: 23 },
+      { label: "Key Biscayne", lat: 25.6955, lng: -80.1629, costing: "auto", timeMinutes: 22 },
+    ],
+  },
+];
+
+export function personId(index: number): string {
+  return `person-${index}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function presetToPeople(preset: Preset): Person[] {
+  return preset.people.map((p, i) => ({ ...p, id: personId(i) }));
+}

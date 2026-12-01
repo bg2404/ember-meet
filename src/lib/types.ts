@@ -1,0 +1,33 @@
+export type Costing = "auto" | "bicycle" | "pedestrian";
+
+export interface Person {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  costing: Costing;
+  timeMinutes: number;
+}
+
+export type IsoGeometry = GeoJSON.Polygon | GeoJSON.MultiPolygon;
+
+export interface OriginPolygon {
+  id: string;
+  label: string;
+  geometry: IsoGeometry;
+  areaKm2: number;
+}
+
+export interface PartialOverlap {
+  includedIds: string[];
+  excludedIds: string[];
+  geometry: IsoGeometry;
+  areaKm2: number;
+}
+
+export interface IsochroneResponse {
+  polygons: OriginPolygon[];
+  intersection: IsoGeometry | null;
+  intersectionAreaKm2: number | null;
+  partial: PartialOverlap | null;
+}
