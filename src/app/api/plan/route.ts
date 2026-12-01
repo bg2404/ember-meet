@@ -7,6 +7,8 @@ export const maxDuration = 60;
 
 export interface PlanPerson {
   label: string;
+  /** Optional first name (e.g. "Lucia") to match natural-language requests. */
+  name?: string;
   lat: number;
   lng: number;
   costing: string;
@@ -32,8 +34,9 @@ Reply with strict JSON only, in exactly this shape:
 {"action":"keep","summary":"one short sentence","people":null,"changes":null,"vibe":null}
 
 Rules:
+- People carry an optional first name (e.g. Lucia). Match natural requests by name ("move Lucia to 30 min", "add Raul in Brickell") and preserve names in add/replace results.
 - action "keep": the message asks a question, is a greeting, or needs no change. summary explains.
-- action "replace": the message defines a whole new group (names/places/modes/times). people = the complete new list, each {label, lat, lng, costing, timeMinutes}. costing is one of "auto","bicycle","pedestrian". Use your knowledge of Greater Miami & South Florida place coordinates. timeMinutes 5-60.
+- action "replace": the message defines a whole new group (names/places/modes/times). people = the complete new list, each {label, name, lat, lng, costing, timeMinutes}. costing is one of "auto","bicycle","pedestrian". Use your knowledge of Greater Miami & South Florida place coordinates. timeMinutes 5-60.
 - action "patch": small edits to the existing group. changes = list of {"op":"add","person":{...}} / {"op":"update","id":"<existing id>","fields":{...}} / {"op":"remove","id":"<existing id>"}.
 - vibe: if the message states a mood (date night, casual, loud, cheap, upscale), include it as vibe string; otherwise null.
 - Never invent people not mentioned. When the message is ambiguous, prefer keep and say so in summary.

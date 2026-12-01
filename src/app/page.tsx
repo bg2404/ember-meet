@@ -20,7 +20,7 @@ const COSTING_LABELS: { value: Costing; label: string }[] = [
 interface SavedPreset {
   id: string;
   name: string;
-  people: { label: string; lat: number; lng: number; costing: Costing; timeMinutes: number }[];
+  people: { label: string; name?: string; lat: number; lng: number; costing: Costing; timeMinutes: number }[];
   vibe: string;
   mustHaves: string;
 }
@@ -40,6 +40,18 @@ const STAGE_LABEL: Record<Stage, string> = {
   analyze: "Muse Ember is ranking…",
   done: "",
 };
+
+type PlaceFilter = "all" | "top" | "fair" | "saved";
+
+function loadSavedPlaceIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem("embermeet.saved.v1");
+    const parsed = raw ? (JSON.parse(raw) as string[]) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
 
 function loadSavedPresets(): SavedPreset[] {
   try {
@@ -81,6 +93,8 @@ export default function Page() {
   const [editOpen, setEditOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [savedPresets, setSavedPresets] = useState<SavedPreset[]>([]);
+  const [savedPlaces, setSavedPlaces] = useState<Set<string>>(() => loadSavedPlaceIds());
+  const [filter, setFilter] = useState<PlaceFilter>("all");
   const [newPresetOpen, setNewPresetOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
   const [planBusy, setPlanBusy] = useState(false);
@@ -212,7 +226,7 @@ export default function Page() {
     const preset: SavedPreset = {
       id: `saved-${Date.now().toString(36)}`,
       name,
-      people: people.map((p) => ({ label: p.label, lat: p.lat, lng: p.lng, costing: p.costing, timeMinutes: p.timeMinutes })),
+      people: people.map((p) => ({ label: p.label, name: p.name, lat: p.lat, lng: p.lng, costing: p.costing, timeMinutes: p.timeMinutes })),
       vibe,
       mustHaves,
     };
@@ -243,6 +257,7 @@ export default function Page() {
         const next: Person[] = value.people.map((p, i) => ({
           id: personId(i),
           label: p.label,
+          name: p.name,
           lat: p.lat,
           lng: p.lng,
           costing: p.costing as Costing,
@@ -255,7 +270,7 @@ export default function Page() {
         const preset: SavedPreset = {
           id: `ai-${Date.now().toString(36)}`,
           name,
-          people: next.map((p) => ({ label: p.label, lat: p.lat, lng: p.lng, costing: p.costing, timeMinutes: p.timeMinutes })),
+          people: next.map((p) => ({ label: p.label, name: p.name, lat: p.lat, lng: p.lng, costing: p.costing, timeMinutes: p.timeMinutes })),
           vibe: data.vibe ?? "",
           mustHaves,
         };
@@ -284,6 +299,7 @@ export default function Page() {
       next = value.people.map((p, i) => ({
         id: personId(i),
         label: p.label,
+        name: p.name,
         lat: p.lat,
         lng: p.lng,
         costing: p.costing as Costing,
@@ -298,6 +314,7 @@ export default function Page() {
           next = [...next, {
             id: personId(next.length),
             label: change.person.label,
+            name: change.person.name,
             lat: change.person.lat,
             lng: change.person.lng,
             costing: change.person.costing as Costing,
@@ -375,7 +392,17 @@ export default function Page() {
   const scoreOf = (placeId: string) => analyze?.stage1Scores.find((s) => s.placeId === placeId) ?? null;
   const whyOf = (placeId: string) =>
     placeId === analyze?.winner.placeId ? analyze.winner.why : analyze?.backups.find((b) => b.placeId === placeId)?.why ?? null;
-  const labelOf = (id: string) => people.find((p) => p.id === id)?.label ?? id;
+  const toggleSaved = (placeId: string) => {
+    setSavedPlaces((prev) => {
+      const next = new Set(prev);
+      if (next.has(placeId)) next.delete(placeId);
+      else next.add(placeId);
+      localStorage.setItem("embermeet.saved.v1", JSON.stringify([...next]));
+      return next;
+    });
+  };
+
+  const labelOf = (id: string) => people.find((p) => p.id === id)?.name || people.find((p) => p.id === id)?.label || id;
   const dark = theme === "dark";
   const partialShown = showPartial && result?.partial ? result.partial.geometry : null;
 
@@ -386,6 +413,19 @@ export default function Page() {
       .map((placeId) => venues.find((v) => v.placeId === placeId))
       .filter((v): v is VenueResult => Boolean(v));
   }, [venues, analyze]);
+
+  const filteredCards = useMemo(() => {
+    switch (filter) {
+      case "top":
+        return rankedCards.filter((v) => (v.rating ?? 0) >= 4.5);
+      case "fair":
+        return rankedCards.filter((v) => v.withinAllLimits);
+      case "saved":
+        return rankedCards.filter((v) => savedPlaces.has(v.placeId));
+      default:
+        return rankedCards;
+    }
+  }, [rankedCards, filter, savedPlaces]);
 
   return (
     <div className={`${dark ? "dark" : ""} flex h-dvh w-full bg-stone-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100`}>
@@ -407,6 +447,8 @@ export default function Page() {
               isWinner={selectedVenue.placeId === analyze?.winner.placeId}
               people={people}
               onClose={() => setSelectedId(null)}
+              saved={savedPlaces.has(selectedVenue.placeId)}
+              onToggleSaved={toggleSaved}
             />
           ) : (
             <>
@@ -452,7 +494,7 @@ export default function Page() {
                     >
                       {String.fromCharCode(65 + i)}
                     </span>
-                    <span className="font-medium whitespace-nowrap">{person.label}</span>
+                    <span className="font-medium whitespace-nowrap">{person.name || person.label}</span>
                     <span className="text-neutral-500 dark:text-neutral-400">{person.timeMinutes}m</span>
                   </button>
                 ))}
@@ -618,9 +660,45 @@ export default function Page() {
                       <p className="mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">{analyze.summary}</p>
                     </section>
                   )}
+                  <div className="flex flex-wrap gap-1.5" aria-label="Filter places">
+                    {(
+                      [
+                        { id: "all", label: "All" },
+                        { id: "top", label: "Top rated" },
+                        { id: "fair", label: "Fair travel" },
+                        { id: "saved", label: savedPlaces.size > 0 ? `Saved (${savedPlaces.size})` : "Saved" },
+                      ] as { id: PlaceFilter; label: string }[]
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        onClick={() => setFilter(f.id)}
+                        aria-pressed={filter === f.id}
+                        className={`rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+                          filter === f.id
+                            ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-900"
+                            : "border-neutral-300 text-neutral-700 hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-500"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                   <ul className="flex flex-col gap-2">
-                    {rankedCards.map((v, i) => (
-                      <li key={v.placeId}>
+                    {filteredCards.length === 0 && (
+                      <li className="rounded-xl border border-neutral-200 p-3 text-xs text-neutral-500 dark:border-neutral-700 dark:text-neutral-400">
+                        Nothing matches this filter yet.
+                      </li>
+                    )}
+                    {filteredCards.map((v, i) => (
+                      <li key={v.placeId} className="relative">
+                        <button
+                          onClick={() => toggleSaved(v.placeId)}
+                          aria-label={savedPlaces.has(v.placeId) ? "Unsave this place" : "Save this place"}
+                          aria-pressed={savedPlaces.has(v.placeId)}
+                          className={`absolute -top-2 -right-1 z-10 flex h-6 w-6 items-center justify-center rounded-full text-sm leading-none shadow ${savedPlaces.has(v.placeId) ? "bg-red-500 text-white" : "bg-white text-neutral-400 hover:text-red-400 dark:bg-neutral-800 dark:text-neutral-500 dark:hover:text-red-400"}`}
+                        >
+                          {savedPlaces.has(v.placeId) ? "♥" : "♡"}
+                        </button>
                         <button
                           onMouseEnter={() => setHoveredId(v.placeId)}
                           onMouseLeave={() => setHoveredId(null)}

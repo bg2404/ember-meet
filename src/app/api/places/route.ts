@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
 
   const geometry = body.geometry as IsoGeometry | undefined;
   const people = body.people as {
-    id: string; label: string; lat: number; lng: number; costing: Costing; timeMinutes: number;
+    id: string; label: string; name?: string; lat: number; lng: number; costing: Costing; timeMinutes: number;
   }[] | undefined;
   const query = typeof body.query === "string" && body.query.trim() ? body.query : "restaurants cafes bars";
 
@@ -68,7 +68,8 @@ export async function POST(req: NextRequest) {
     const venues: VenueResult[] = inside.map((place) => {
       const travelMinutes = (minutes.get(place.placeId) ?? []).map((m) => ({
         personId: m.personId,
-        label: people.find((p) => p.id === m.personId)?.label ?? m.personId,
+        // Friends' first names reach Muse Ember verbatim for its briefs.
+        label: people.find((p) => p.id === m.personId)?.name || people.find((p) => p.id === m.personId)?.label || m.personId,
         minutes: m.minutes,
       }));
       const limitById = new Map(people.map((p) => [p.id, p.timeMinutes]));

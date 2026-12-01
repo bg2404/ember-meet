@@ -2,6 +2,8 @@ export type Costing = "auto" | "bicycle" | "pedestrian";
 
 export interface Person {
   id: string;
+  /** Optional first name shown instead of the neighborhood label. */
+  name?: string;
   label: string;
   lat: number;
   lng: number;

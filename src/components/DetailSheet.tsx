@@ -11,20 +11,26 @@ interface Props {
   isWinner: boolean;
   people: Person[];
   onClose: () => void;
+  saved?: boolean;
+  onToggleSaved?: (placeId: string) => void;
 }
 
 const TRAVELMODE: Record<string, string> = { auto: "driving", bicycle: "bicycling", pedestrian: "walking" };
 
-export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Props) {
+export function DetailSheet({ venue, score, why, isWinner, people, onClose, saved, onToggleSaved }: Props) {
+  // Hero renders instantly from the search photo; details append extras.
   const [photos, setPhotos] = useState<string[]>([venue.photoName].filter(Boolean) as string[]);
   const [index, setIndex] = useState(0);
   const [failed, setFailed] = useState<Set<string>>(new Set());
   const [directionPersonId, setDirectionPersonId] = useState<string>(people[0]?.id ?? "");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setIndex(0);
     setFailed(new Set());
+    setCopied(false);
     setDirectionPersonId(people[0]?.id ?? "");
+    setPhotos([venue.photoName].filter(Boolean) as string[]);
     fetch("/api/place-details", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -32,10 +38,33 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Pr
     })
       .then((r) => r.json())
       .then((d: { photoNames?: string[] }) => {
-        if (d.photoNames && d.photoNames.length > 0) setPhotos(d.photoNames.slice(0, 8));
+        const extras = (d.photoNames ?? []).filter((n) => n !== venue.photoName);
+        if (extras.length === 0) return;
+        setPhotos(() =>
+          [venue.photoName, ...extras].filter((n): n is string => Boolean(n)).slice(0, 8),
+        );
       })
       .catch(() => undefined);
-  }, [venue.placeId, people]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [venue.placeId, venue.photoName]);
+
+  const copyInvite = async () => {
+    const lines = [
+      `Meetup: ${venue.name}`,
+      venue.formattedAddress ? `Where: ${venue.formattedAddress}` : null,
+      ...venue.travelMinutes.map(
+        (t) => `${t.label}: ${t.minutes != null ? `${Math.round(t.minutes)} min` : "no route"}`,
+      ),
+      `Maps: https://www.google.com/maps/search/?api=1&query=${venue.lat},${venue.lng}&query_place_id=${venue.placeId}`,
+    ].filter(Boolean) as string[];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
 
   const directionPerson = people.find((p) => p.id === directionPersonId);
   const destination = `${venue.lat},${venue.lng}`;
@@ -46,11 +75,23 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Pr
         <button onClick={onClose} className="text-sm text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white">
           ← All places
         </button>
-        {isWinner && (
-          <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-900 dark:text-orange-200">
-            TOP PICK
-          </span>
-        )}
+        <span className="flex items-center gap-1.5">
+          {onToggleSaved && (
+            <button
+              onClick={() => onToggleSaved(venue.placeId)}
+              aria-label={saved ? "Unsave this place" : "Save this place"}
+              aria-pressed={saved}
+              className={`text-lg leading-none ${saved ? "text-red-500" : "text-neutral-400 hover:text-red-400"}`}
+            >
+              {saved ? "♥" : "♡"}
+            </button>
+          )}
+          {isWinner && (
+            <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-900 dark:text-orange-200">
+              TOP PICK
+            </span>
+          )}
+        </span>
       </div>
 
       <div className="relative bg-neutral-900">
@@ -58,7 +99,7 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Pr
           // eslint-disable-next-line @next/next/no-img-element
           <img
             key={photos[index]}
-            src={`/api/place-photo?name=${encodeURIComponent(photos[index])}&w=1024`}
+            src={`/api/place-photo?name=${encodeURIComponent(photos[index])}&w=800`}
             alt={venue.name}
             className="h-52 w-full object-cover"
             onError={() => {
@@ -170,20 +211,28 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Pr
                   : "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
               }`}
             >
-              {p.label}
+              {p.name || p.label}
             </button>
           ))}
         </div>
-        {directionPerson && (
-          <a
-            href={`https://www.google.com/maps/dir/?api=1&origin=${directionPerson.lat},${directionPerson.lng}&destination=${destination}&travelmode=${TRAVELMODE[directionPerson.costing] ?? "driving"}`}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-2 block rounded-full bg-neutral-900 py-2 text-center text-sm font-semibold text-white dark:bg-white dark:text-neutral-900"
+        <div className="mt-2 flex gap-2">
+          {directionPerson && (
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&origin=${directionPerson.lat},${directionPerson.lng}&destination=${destination}&travelmode=${TRAVELMODE[directionPerson.costing] ?? "driving"}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex-1 rounded-full bg-neutral-900 py-2 text-center text-sm font-semibold text-white dark:bg-white dark:text-neutral-900"
+            >
+              Open in Google Maps — {directionPerson.name || directionPerson.label}
+            </a>
+          )}
+          <button
+            onClick={() => void copyInvite()}
+            className="flex-1 rounded-full border border-orange-600 py-2 text-sm font-semibold text-orange-700 dark:border-orange-500 dark:text-orange-400"
           >
-            Open in Google Maps — {directionPerson.label}
-          </a>
-        )}
+            {copied ? "Copied!" : "Copy invite"}
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -86,9 +86,9 @@ function escapeXml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/** Circular A/B/C badge with a small neighborhood tag underneath. */
+/** Circular A/B/C badge with a small name/neighborhood tag underneath. */
 function personIcon(color: string, letter: string, label: string): google.maps.Icon {
-  const display = label.length > 14 ? `${label.slice(0, 13)}…` : label;
+  const display = label.length > 24 ? `${label.slice(0, 23)}…` : label;
   const tagWidth = Math.max(34, Math.ceil(display.length * 6.2) + 12);
   const width = Math.max(34, tagWidth);
   const cx = width / 2;
@@ -237,7 +237,11 @@ export function EmberMap({
         position: { lat: person.lat, lng: person.lng },
         map,
         title: person.label,
-        icon: personIcon(color, String.fromCharCode(65 + index), person.label),
+        icon: personIcon(
+          color,
+          String.fromCharCode(65 + index),
+          person.name ? `${person.name} · ${person.label}` : person.label,
+        ),
       });
       markersRef.current.push(marker);
       marker.addListener("click", () => {
