@@ -45,9 +45,10 @@ export function ReceiptPill() {
     <>
       <button
         onClick={() => setOpen((v) => !v)}
-        className="absolute right-16 bottom-4 z-50 rounded-full bg-neutral-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white shadow-lg dark:bg-white dark:text-neutral-900"
+        className="absolute right-16 bottom-4 z-50 flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white/95 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-neutral-800 shadow-lg backdrop-blur dark:border-white/15 dark:bg-[#202124]/95 dark:text-neutral-100"
       >
-        {data ? `$${data.spentUsd.toFixed(4)} / $10` : "Muse Ember $"}
+        <span aria-hidden className="inline-block h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+        {data ? `$${data.spentUsd.toFixed(4)} · $${data.remainingUsd.toFixed(2)} left` : "Muse Ember $"}
       </button>
       {open && (
         <>
@@ -56,7 +57,7 @@ export function ReceiptPill() {
             className="absolute inset-0 z-50 cursor-default"
             onClick={() => setOpen(false)}
           />
-          <div className="absolute right-16 bottom-14 z-50 max-h-[70%] w-80 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-4 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
+          <div className="absolute right-16 bottom-14 z-50 max-h-[70%] w-80 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-4 shadow-2xl dark:border-white/15 dark:bg-[#202124]">
             <h3 className="text-sm font-bold">Muse Ember receipt</h3>
             {data ? (
               <div className="mt-2 space-y-2 text-xs">

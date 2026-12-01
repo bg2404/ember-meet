@@ -266,6 +266,23 @@ export default function Page() {
     setNewPresetName("");
   };
 
+  const deletePreset = (presetId: string) => {
+    setSavedPresets((prev) => {
+      const next = prev.filter((p) => p.id !== presetId);
+      localStorage.setItem("ember-presets", JSON.stringify(next));
+      return next;
+    });
+    if (activePreset === presetId) {
+      const fallback = PRESETS[0];
+      setActivePreset(fallback.id);
+      const next = presetToPeople(fallback);
+      setPeople(next);
+      setVibe("");
+      setMustHaves("");
+      void runFlow(next, "", "");
+    }
+  };
+
   const aiNewPreset = async () => {
     setPlanBusy(true);
     try {
@@ -460,16 +477,16 @@ export default function Page() {
   }, [rankedCards, filter, savedPlaces]);
 
   return (
-    <div className={`${dark ? "dark" : ""} flex h-dvh w-full overflow-hidden bg-stone-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100`}>
+    <div className={`${dark ? "dark" : ""} flex h-dvh w-full overflow-hidden bg-stone-100 text-neutral-900 dark:bg-[#17181a] dark:text-neutral-100`}>
       <aside
-        className={`${sidebarOpen ? "flex" : "hidden"} fixed inset-0 z-50 w-full flex-col overflow-visible border-r border-neutral-200 bg-white md:relative md:inset-auto md:z-20 md:w-[408px] md:shrink-0 dark:border-neutral-800 dark:bg-neutral-900`}
+        className={`${sidebarOpen ? "flex" : "hidden"} fixed inset-0 z-50 w-full flex-col overflow-visible border-r border-neutral-200 bg-white md:relative md:inset-auto md:z-20 md:w-[408px] md:shrink-0 dark:border-white/10 dark:bg-[#202124]`}
       >
         <button
           onClick={() => setSidebarOpen(false)}
           aria-label="Collapse sidebar"
-          className="absolute top-3 right-2 z-40 hidden h-6 w-6 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs text-neutral-500 shadow hover:text-neutral-900 md:-right-3 md:flex md:top-24 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+          className="md:flex hidden absolute top-1/2 -right-5 -translate-y-1/2 h-12 w-5 items-center justify-center rounded-r-lg border border-l-0 border-neutral-200 bg-white shadow dark:border-white/10 dark:bg-[#202124]"
         >
-          {"\u203A"}
+          {"\u2039"}
         </button>
         <button
           onClick={() => setSidebarOpen(false)}
@@ -492,23 +509,22 @@ export default function Page() {
           ) : (
             <>
               <section>
-                <h2 className="mb-2 text-xs font-semibold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-                  Tell Muse Ember where to meet
-                </h2>
-                <div className="flex gap-1.5">
+                <div className="flex items-center gap-2 rounded-full border border-neutral-200 bg-white pr-1.5 pl-3 shadow-sm dark:border-white/15 dark:bg-[#292a2d]">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 fill-amber-500" width="20" height="20"><path d="M12 2.5c.8 3-1.2 4.6-2.4 6.2C8.3 10.4 7 11.8 7 14a5 5 0 0 0 10 0c0-1.2-.4-2.3-1-3.2-.3 1-.9 1.7-1.7 2.1.3-3.4-.6-7.4-2.3-10.4z"/></svg>
                   <input
                     value={planInput}
                     onChange={(e) => setPlanInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && void submitPlan()}
-                    placeholder='Type a plan… e.g. "move Lucia to 30 min"'
-                    className="min-w-0 flex-1 rounded border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-800"
+                    placeholder="Who's meeting, where, and the vibe…"
+                    className="min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-neutral-400 dark:placeholder:text-neutral-500"
                   />
                   <button
                     onClick={() => void submitPlan()}
                     disabled={planLoading || !planInput.trim()}
-                    className="rounded-full bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
+                    aria-label="Send"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-sm text-white disabled:opacity-40 dark:bg-white dark:text-neutral-900"
                   >
-                    {planLoading ? "…" : "Apply"}
+                    {planLoading ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" /> : "→"}
                   </button>
                 </div>
                 {planMessage && <p className="mt-2 text-xs text-neutral-600 dark:text-neutral-300">{planMessage}</p>}
@@ -538,7 +554,7 @@ export default function Page() {
                   </button>
                 ))}
                 <button
-                  onClick={() => setEditOpen(true)}
+                  onClick={() => setEditOpen((v) => !v)}
                   className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
                     editOpen
                       ? "border-neutral-900 bg-neutral-900 text-white dark:border-white dark:bg-white dark:text-neutral-900"
@@ -634,7 +650,7 @@ export default function Page() {
                       + Add person
                     </button>
                     <button
-                      onClick={() => void runFlow(people, vibe, mustHaves)}
+                      onClick={() => { setEditOpen(false); void runFlow(people, vibe, mustHaves); }}
                       disabled={running}
                       className="flex-1 rounded-full bg-orange-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                     >
@@ -671,41 +687,45 @@ export default function Page() {
                 </>
               )}
 
-              {result && (
-                <section className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-700">
-                  {result.intersection ? (
-                    <p className="text-sm">
-                      Common ground: <strong>{result.intersectionAreaKm2?.toFixed(2)} km²</strong>
-                    </p>
-                  ) : result.partial ? (
-                    <div className="text-sm">
-                      <p>No single spot for everyone ({result.partial.includedIds.length} of {people.length}).</p>
-                      <button
-                        onClick={() => setShowPartial((v) => !v)}
-                        className="mt-1.5 rounded-full bg-neutral-900 px-3 py-1 text-xs font-medium text-white dark:bg-white dark:text-neutral-900"
-                      >
-                        {showPartial ? "Hide partial overlap" : "Show partial overlap"}
-                      </button>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-neutral-600 dark:text-neutral-300">No overlap at all — widen budgets.</p>
-                  )}
+              {result && !result.intersection && result.partial ? (
+                <section className="rounded-lg border border-neutral-200 p-3 text-sm dark:border-white/10">
+                  <p>No single spot for everyone ({result.partial.includedIds.length} of {people.length}).</p>
+                  <button
+                    onClick={() => setShowPartial((v) => !v)}
+                    className="mt-1.5 rounded-full bg-neutral-900 px-3 py-1 text-xs font-medium text-white dark:bg-white dark:text-neutral-900"
+                  >
+                    {showPartial ? "Hide partial overlap" : "Show partial overlap"}
+                  </button>
                 </section>
-              )}
+              ) : result && !result.intersection && !result.partial ? (
+                <p className="text-sm text-neutral-600 dark:text-neutral-300">No overlap at all — widen budgets.</p>
+              ) : null}
 
               {venues && venues.length > 0 && (
                 <>
                   {analyze && (
-                    <section className="rounded-xl border border-orange-300 bg-orange-50 p-3 dark:border-orange-800 dark:bg-orange-950">
-                      <p className="text-[11px] font-bold tracking-wider text-orange-800 uppercase dark:text-orange-300">
-                        Muse Ember Decision Brief
+                    <section className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-4 dark:border-white/10 dark:bg-[#292a2d]">
+                      <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                        ✦ Muse Ember
                       </p>
-                      <p className="mt-1 text-sm font-bold">
+                      <p className="mt-1 text-[15px] font-semibold leading-snug">
                         {analyze.winner.name} ({analyze.winner.score.toFixed(1)})
                       </p>
-                      <p className="mt-0.5 text-xs text-neutral-700 dark:text-neutral-300">{analyze.winner.why}</p>
-                      <p className="mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">{analyze.summary}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">{analyze.winner.why}</p>
+                      <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+                        <span aria-hidden className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                        {analyze.summary}
+                      </p>
+                      <button
+                        onClick={() => setSelectedId(analyze.winner.placeId)}
+                        className="mt-2 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        See top pick →
+                      </button>
                     </section>
+                  )}
+                  {result?.intersection && (
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">{filteredCards.length} places · {result.intersectionAreaKm2?.toFixed(1)} km² fair zone</p>
                   )}
                   <div className="flex flex-wrap gap-1.5" aria-label="Filter places">
                     {(
@@ -730,76 +750,90 @@ export default function Page() {
                       </button>
                     ))}
                   </div>
-                  <ul className="flex flex-col gap-2">
+                  <ul className="divide-y divide-neutral-200 dark:divide-white/10">
                     {filteredCards.length === 0 && (
-                      <li className="rounded-xl border border-neutral-200 p-3 text-xs text-neutral-500 dark:border-neutral-700 dark:text-neutral-400">
+                      <li className="py-3 text-xs text-neutral-500 dark:text-neutral-400">
                         Nothing matches this filter yet.
                       </li>
                     )}
-                    {filteredCards.map((v, i) => (
-                      <li key={v.placeId} className="relative">
-                        <button
-                          onClick={() => toggleSaved(v.placeId)}
-                          aria-label={savedPlaces.has(v.placeId) ? "Unsave this place" : "Save this place"}
-                          aria-pressed={savedPlaces.has(v.placeId)}
-                          className={`absolute -top-2 -right-1 z-10 flex h-6 w-6 items-center justify-center rounded-full text-sm leading-none shadow ${savedPlaces.has(v.placeId) ? "bg-red-500 text-white" : "bg-white text-neutral-400 hover:text-red-400 dark:bg-neutral-800 dark:text-neutral-500 dark:hover:text-red-400"}`}
-                        >
-                          {savedPlaces.has(v.placeId) ? "♥" : "♡"}
-                        </button>
-                        <button
-                          onMouseEnter={() => setHoveredId(v.placeId)}
-                          onMouseLeave={() => setHoveredId(null)}
-                          onClick={() => setSelectedId(v.placeId)}
-                          className={`flex w-full gap-2 rounded-xl border p-2 text-left transition ${
-                            hoveredId === v.placeId
-                              ? "border-orange-400 bg-orange-50 dark:border-orange-600 dark:bg-orange-950"
-                              : "border-neutral-200 hover:border-neutral-400 dark:border-neutral-700 dark:hover:border-neutral-500"
-                          }`}
-                        >
-                          <span className="shrink-0 text-sm font-bold text-neutral-400">{i + 1}</span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium">
-                              {v.name}
-                              {scoreOf(v.placeId) && (
-                                <span className="ml-1 rounded-full bg-orange-100 px-1.5 py-px text-[10px] font-bold text-orange-800 dark:bg-orange-900 dark:text-orange-200">
-                                  ✦ {scoreOf(v.placeId)!.score.toFixed(1)}
-                                </span>
+                    {filteredCards.map((v) => {
+                      const isWinner = v.placeId === analyze?.winner.placeId;
+                      const score = scoreOf(v.placeId);
+                      const starCount = v.rating ? Math.round(v.rating) : 0;
+                      return (
+                        <li key={v.placeId}>
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onMouseEnter={() => setHoveredId(v.placeId)}
+                            onMouseLeave={() => setHoveredId(null)}
+                            onClick={() => setSelectedId(v.placeId)}
+                            onKeyDown={(e) => { if (e.key === "Enter") setSelectedId(v.placeId); }}
+                            className="flex cursor-pointer gap-3 py-3 text-left"
+                          >
+                            <div className="min-w-0 flex-1">
+                              {isWinner && (
+                                <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">✦ Ember top pick</p>
                               )}
-                            </span>
-                            <span className="mt-0.5 block text-[11px] text-neutral-500 dark:text-neutral-400">
-                              {v.rating ? `${v.rating.toFixed(1)}★ · ${v.userRatingCount?.toLocaleString() ?? 0} reviews` : "No rating"}
-                              {v.priceLevel && ` · ${priceSymbol(v.priceLevel)}`}
-                            </span>
-                            <span className="mt-0.5 block text-[11px] normal-case line-clamp-2 text-neutral-600 italic dark:text-neutral-300">
-                              {whyOf(v.placeId) ?? scoreOf(v.placeId)?.oneLine ?? ""}
-                            </span>
-                            <span className="mt-0.5 flex flex-wrap gap-1">
-                              {v.travelMinutes.map((t) => {
-                                const limit = people.find((p) => p.id === t.personId)?.timeMinutes;
-                                const over = t.minutes != null && limit != null && t.minutes > limit;
-                                return (
-                                  <span
-                                    key={t.personId}
-                                    className={`rounded-full px-1.5 py-px text-[10px] ${over ? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300" : "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"}`}
-                                  >
-                                    {t.label}: {t.minutes != null ? `${Math.round(t.minutes)}m` : "—"}
-                                  </span>
-                                );
-                              })}
-                            </span>
-                          </span>
-                          {v.photoName && (
-                            <SafePhoto
-                              photoName={v.photoName}
-                              name={v.name}
-                              width={512}
-                              className="h-16 w-16 shrink-0 self-center rounded object-cover"
-                              tileClassName="h-16 w-16"
-                            />
-                          )}
-                        </button>
-                      </li>
-                    ))}
+                              <div className="flex items-center gap-1.5">
+                                <h3 className="truncate text-sm font-medium">{v.name}</h3>
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); toggleSaved(v.placeId); }}
+                                  aria-label={savedPlaces.has(v.placeId) ? "Unsave this place" : "Save this place"}
+                                  aria-pressed={savedPlaces.has(v.placeId)}
+                                  className={`shrink-0 text-sm leading-none ${savedPlaces.has(v.placeId) ? "text-red-500" : "text-neutral-400 hover:text-red-400 dark:text-neutral-500"}`}
+                                >
+                                  {savedPlaces.has(v.placeId) ? "♥" : "♡"}
+                                </button>
+                              </div>
+                              <p className="mt-0.5 flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
+                                {v.rating ? (
+                                  <>
+                                    <span className="font-medium text-neutral-700 dark:text-neutral-200">{v.rating.toFixed(1)}</span>
+                                    <span aria-hidden>
+                                      {[0, 1, 2, 3, 4].map((s) => (
+                                        <span key={s} style={s < starCount ? { color: "#fbbc04" } : undefined} className={s < starCount ? "" : "text-neutral-300 dark:text-neutral-600"}>★</span>
+                                      ))}
+                                    </span>
+                                    <span>({v.userRatingCount?.toLocaleString() ?? 0})</span>
+                                    {v.priceLevel && <span>· {priceSymbol(v.priceLevel)}</span>}
+                                  </>
+                                ) : (
+                                  <span>No rating</span>
+                                )}
+                              </p>
+                              <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs">
+                                {v.travelMinutes.map((t, ti) => {
+                                  const limit = people.find((p) => p.id === t.personId)?.timeMinutes;
+                                  const over = t.minutes != null && limit != null && Math.round(t.minutes) > limit;
+                                  return (
+                                    <span key={t.personId} className="inline-flex items-center gap-1">
+                                      <span aria-hidden style={{ color: PERSON_COLORS[ti % PERSON_COLORS.length] }}>●</span>
+                                      <span className={over ? "font-medium text-red-600 dark:text-red-400" : ""}>{t.label} {t.minutes != null ? `${Math.round(t.minutes)}m` : "—"}</span>
+                                    </span>
+                                  );
+                                })}
+                              </p>
+                              <p className="mt-1 line-clamp-2 text-xs text-neutral-600 dark:text-neutral-300">
+                                {whyOf(v.placeId) ?? score?.oneLine ?? ""}
+                              </p>
+                              {score && (
+                                <p className="mt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">{Math.round(score.score)}% match</p>
+                              )}
+                            </div>
+                            {v.photoName && (
+                              <SafePhoto
+                                photoName={v.photoName}
+                                name={v.name}
+                                width={512}
+                                className="h-20 w-20 shrink-0 self-start rounded-xl object-cover"
+                                tileClassName="h-20 w-20 rounded-xl"
+                              />
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </>
               )}
@@ -833,21 +867,32 @@ export default function Page() {
                     : "border-neutral-300 text-neutral-700 hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-500"
                 }`}
               >
-                {preset.name}
+                {preset.name} · {preset.people.length}
               </button>
             ))}
             {savedPresets.map((preset) => (
-              <button
+              <span
                 key={preset.id}
-                onClick={() => applyPreset(preset.id)}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+                className={`flex shrink-0 items-center rounded-full border transition ${
                   activePreset === preset.id
                     ? "border-orange-600 bg-orange-600 text-white"
-                    : "border-orange-300 text-orange-700 hover:border-orange-500 dark:border-orange-700 dark:text-orange-300"
+                    : "border-orange-300 text-orange-700 dark:border-orange-700 dark:text-orange-300"
                 }`}
               >
-                {preset.name}
-              </button>
+                <button
+                  onClick={() => applyPreset(preset.id)}
+                  className="rounded-full py-1 pr-1 pl-2.5 text-xs font-medium whitespace-nowrap"
+                >
+                  {preset.name} · {preset.people.length}
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); deletePreset(preset.id); }}
+                  aria-label={`Delete preset ${preset.name}`}
+                  className="pr-2 pl-1 leading-none"
+                >
+                  ×
+                </button>
+              </span>
             ))}
             <button
               onClick={() => setNewPresetOpen((v) => !v)}
