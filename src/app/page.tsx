@@ -430,7 +430,7 @@ export default function Page() {
   return (
     <div className={`${dark ? "dark" : ""} flex h-dvh w-full overflow-hidden bg-stone-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100`}>
       <aside
-        className={`${sidebarOpen ? "flex" : "hidden"} fixed inset-0 z-50 w-full flex-col gap-4 overflow-y-auto border-r border-neutral-200 bg-white p-4 md:relative md:inset-auto md:z-20 md:w-[408px] md:shrink-0 dark:border-neutral-800 dark:bg-neutral-900`}
+        className={`${sidebarOpen ? "flex" : "hidden"} fixed inset-0 z-50 w-full flex-col overflow-visible border-r border-neutral-200 bg-white md:relative md:inset-auto md:z-20 md:w-[408px] md:shrink-0 dark:border-neutral-800 dark:bg-neutral-900`}
       >
         <button
           onClick={() => setSidebarOpen(false)}
@@ -441,10 +441,11 @@ export default function Page() {
         </button>
         <button
           onClick={() => setSidebarOpen(false)}
-          className="absolute bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full bg-neutral-900 px-5 py-2.5 text-sm font-semibold whitespace-nowrap text-white shadow-lg md:hidden dark:bg-white dark:text-neutral-900"
+          className="absolute bottom-4 left-4 z-40 rounded-full bg-neutral-900 px-5 py-2.5 text-sm font-semibold whitespace-nowrap text-white shadow-lg md:hidden dark:bg-white dark:text-neutral-900"
         >
           Show map
         </button>
+        <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
           {selectedVenue ? (
             <DetailSheet
               venue={selectedVenue}
@@ -545,6 +546,13 @@ export default function Page() {
                         >
                           {String.fromCharCode(65 + i)}
                         </span>
+                        <input
+                          value={person.name ?? ""}
+                          onChange={(e) => updatePerson(person.id, { name: e.target.value })}
+                          placeholder="Name"
+                          aria-label="Person name"
+                          className="w-24 shrink-0 rounded border border-neutral-300 bg-white px-2 py-1 text-sm dark:border-neutral-700 dark:bg-neutral-800"
+                        />
                         <PersonAutocomplete
                           label={person.label}
                           onSelect={(details) => updatePerson(person.id, details)}
@@ -771,7 +779,8 @@ export default function Page() {
               )}
             </>
           )}
-        </aside>
+        </div>
+      </aside>
 
         <main className="relative min-w-0 flex-1 overflow-hidden">
           {running && (
@@ -779,7 +788,7 @@ export default function Page() {
               <div className="h-full bg-orange-500 transition-all duration-500" style={{ width: `${progress}%` }} />
             </div>
           )}
-          <div className="absolute top-3 left-3 z-40 flex max-w-[min(100%-190px,720px)] items-center gap-1.5 overflow-x-auto rounded-full bg-white/90 p-1.5 shadow-lg backdrop-blur dark:bg-neutral-900/90">
+          <div className="absolute top-3 left-3 z-40 flex max-w-[min(100%-210px,720px)] items-center gap-1.5 overflow-x-auto rounded-full bg-white/90 p-1.5 shadow-lg backdrop-blur dark:bg-neutral-900/90">
             <span className="shrink-0 pr-1 pl-1.5 text-sm font-bold tracking-tight whitespace-nowrap">EmberMeet</span>
             {PRESETS.map((preset) => (
               <button
@@ -849,7 +858,7 @@ export default function Page() {
                 role="tab"
                 aria-selected={theme === m}
                 onClick={() => setTheme(m)}
-                className={`rounded-full px-3 py-1 text-xs font-medium capitalize transition ${
+                className={`rounded-full px-2 py-1 text-xs font-medium capitalize transition sm:px-3 ${
                   theme === m ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white"
                 }`}
               >

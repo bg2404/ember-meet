@@ -206,6 +206,8 @@ export async function perPersonMinutes(
   people: { id: string; lat: number; lng: number; costing: Costing }[],
   places: PlaceResult[],
 ): Promise<Map<string, PersonMinutes[]>> {
+  // Valhalla rejects empty targets/sources with a 400 — bail out early.
+  if (places.length === 0 || people.length === 0) return new Map();
   const byCosting = new Map<Costing, { id: string; lat: number; lng: number; costing: Costing }[]>();
   for (const p of people) {
     const group = byCosting.get(p.costing) ?? [];
