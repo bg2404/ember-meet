@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+.env*
+!.env.example
+.ember-cache/
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+*.mp4
