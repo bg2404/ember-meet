@@ -22,6 +22,7 @@ export interface VenueResult {
   types?: string[];
   priceLevel?: string;
   photoName?: string;
+  reviews?: { author?: string; text: string; rating?: number }[];
   travelMinutes: { personId: string; label: string; minutes: number | null }[];
   withinAllLimits: boolean;
 }

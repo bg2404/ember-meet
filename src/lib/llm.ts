@@ -121,15 +121,23 @@ export interface ChatOptions {
 }
 
 function cacheKey(options: ChatOptions): string {
+  // Images are intentionally excluded from the key: the photo identity for a
+  // call is pinned by cacheKeyPayload (e.g. venue placeIds), so a probe with
+  // no images must match the run with images. This lets callers check the
+  // disk cache before downloading photos at all.
   const payload = JSON.stringify({
     developer: options.developer ?? "",
     system: options.system,
     user: options.user,
-    images: (options.imagesBase64 ?? []).map((img) => createHash("sha256").update(img.slice(0, 1024)).update(String(img.length)).digest("hex")),
     effort: options.reasoningEffort,
     extra: options.cacheKeyPayload ?? null,
   });
   return createHash("sha256").update(payload).digest("hex");
+}
+
+/** Probe: would this exact call replay from disk at $0? */
+export async function isChatCached(options: ChatOptions): Promise<boolean> {
+  return (await readCache(cacheKey(options))) !== null;
 }
 
 async function readCache(key: string): Promise<ChatResult<unknown> | null> {

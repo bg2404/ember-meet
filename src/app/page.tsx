@@ -557,7 +557,14 @@ export default function Page() {
 
               {error && <p className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>}
 
-              {running && (
+              {stage === "analyze" && venues && venues.length > 0 && (
+                <p className="inline-flex items-center gap-1.5 self-start rounded-full bg-orange-100 px-2.5 py-1 text-xs font-semibold text-orange-800 dark:bg-orange-900 dark:text-orange-200">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-orange-500" />
+                  Muse Ember is scoring…
+                </p>
+              )}
+
+              {running && (!venues || venues.length === 0) && (
                 <>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">{STAGE_LABEL[stage]}</p>
                   <ul className="flex flex-col gap-2" aria-label="Loading">
@@ -597,18 +604,20 @@ export default function Page() {
                 </section>
               )}
 
-              {!running && analyze && rankedCards.length > 0 && (
+              {venues && venues.length > 0 && (
                 <>
-                  <section className="rounded-xl border border-orange-300 bg-orange-50 p-3 dark:border-orange-800 dark:bg-orange-950">
-                    <p className="text-[11px] font-bold tracking-wider text-orange-800 uppercase dark:text-orange-300">
-                      Muse Ember Decision Brief
-                    </p>
-                    <p className="mt-1 text-sm font-bold">
-                      {analyze.winner.name} ({analyze.winner.score.toFixed(1)})
-                    </p>
-                    <p className="mt-0.5 text-xs text-neutral-700 dark:text-neutral-300">{analyze.winner.why}</p>
-                    <p className="mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">{analyze.summary}</p>
-                  </section>
+                  {analyze && (
+                    <section className="rounded-xl border border-orange-300 bg-orange-50 p-3 dark:border-orange-800 dark:bg-orange-950">
+                      <p className="text-[11px] font-bold tracking-wider text-orange-800 uppercase dark:text-orange-300">
+                        Muse Ember Decision Brief
+                      </p>
+                      <p className="mt-1 text-sm font-bold">
+                        {analyze.winner.name} ({analyze.winner.score.toFixed(1)})
+                      </p>
+                      <p className="mt-0.5 text-xs text-neutral-700 dark:text-neutral-300">{analyze.winner.why}</p>
+                      <p className="mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">{analyze.summary}</p>
+                    </section>
+                  )}
                   <ul className="flex flex-col gap-2">
                     {rankedCards.map((v, i) => (
                       <li key={v.placeId}>

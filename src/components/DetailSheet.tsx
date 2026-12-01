@@ -118,6 +118,25 @@ export function DetailSheet({ venue, score, why, isWinner, people, onClose }: Pr
           </div>
         )}
 
+        {venue.reviews && venue.reviews.length > 0 && (
+          <>
+            <h4 className="mt-4 text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+              What people say
+            </h4>
+            <ul className="mt-1.5 space-y-1.5">
+              {venue.reviews.slice(0, 2).map((review, i) => (
+                <li key={i} className="rounded-lg bg-neutral-50 p-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                  <span className="line-clamp-3 italic">“{review.text}”</span>
+                  <span className="mt-0.5 block font-medium text-neutral-500 dark:text-neutral-400">
+                    {review.rating != null ? `${review.rating}★` : ""}
+                    {review.author ? ` · ${review.author}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
         <h4 className="mt-4 text-[11px] font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
           Travel fairness
         </h4>

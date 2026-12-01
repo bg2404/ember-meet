@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { chatJson, spendStatus } from "@/lib/llm";
+import { chatJson, isChatCached, spendStatus, type ChatOptions } from "@/lib/llm";
 import { STAGE1_BATCH_SIZE, STAGE2_FINALIST_COUNT, VENUE_RUBRIC } from "@/lib/rubric";
 import { fetchPhoto } from "@/lib/places";
 
@@ -88,9 +88,31 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const venueBatches = batches(venues, STAGE1_BATCH_SIZE);
+
+  const batchOptions = (batch: AnalyzeVenue[]): ChatOptions => ({
+    route: "/api/analyze:stage1",
+    developer: VENUE_RUBRIC,
+    system: STAGE1_SYSTEM,
+    user: [
+      vibe ? `vibe=${vibe}` : "vibe=(none)",
+      ...batch.map((v, j) => `${j + 1}. ${venueText(v)}`),
+    ].join("\n"),
+    reasoningEffort: "minimal",
+    promptCacheKey: "ember-triage-v1",
+    cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe },
+    maxTokens: 2048,
+  });
+
+  // Download photos only for batches that will actually pay for a model
+  // call — fully cached requests stay at ~$0 and finish in milliseconds.
   const photos = new Map<string, string>();
+  const batchesNeedingPhotos: AnalyzeVenue[] = [];
+  for (const batch of venueBatches) {
+    if (!(await isChatCached(batchOptions(batch)))) batchesNeedingPhotos.push(...batch);
+  }
   await Promise.all(
-    venues.map(async (v) => {
+    batchesNeedingPhotos.map(async (v) => {
       const img = await photoBase64(v);
       if (img) photos.set(v.placeId, img);
     }),
@@ -98,18 +120,8 @@ export async function POST(req: NextRequest) {
 
   const runBatch = async (batch: AnalyzeVenue[], i: number) => {
     const result = await chatJson<{ scores: BatchScore[] }>({
-      route: "/api/analyze:stage1",
-      developer: VENUE_RUBRIC,
-      system: STAGE1_SYSTEM,
-      user: [
-        vibe ? `vibe=${vibe}` : "vibe=(none)",
-        ...batch.map((v, j) => `${j + 1}. ${venueText(v)}${photos.has(v.placeId) ? " [photo attached]" : ""}`),
-      ].join("\n"),
+      ...batchOptions(batch),
       imagesBase64: batch.map((v) => photos.get(v.placeId)).filter((x): x is string => Boolean(x)),
-      reasoningEffort: "minimal",
-      promptCacheKey: "ember-triage-v1",
-      cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe },
-      maxTokens: 2048,
     });
     return {
       scores: result.data.scores ?? [],

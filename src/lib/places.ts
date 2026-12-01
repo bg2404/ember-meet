@@ -9,6 +9,43 @@ import type { Costing, IsoGeometry } from "./types";
 const PLACES_BASE = "https://places.googleapis.com/v1";
 const VALHALLA_BASE = "https://valhalla1.openstreetmap.de";
 
+// ---------------------------------------------------------------------------
+// Small TTL caches (module-level, in-memory)
+// ---------------------------------------------------------------------------
+
+const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
+const MATRIX_CACHE_TTL_MS = 10 * 60 * 1000;
+const PHOTO_BYTES_CACHE_TTL_MS = 30 * 60 * 1000;
+
+interface TtlEntry<T> {
+  exp: number;
+  value: T;
+}
+
+const searchCache = new Map<string, TtlEntry<PlaceResult[]>>();
+const matrixCache = new Map<string, TtlEntry<(number | null)[][]>>();
+
+function ttlGet<T>(store: Map<string, TtlEntry<T>>, key: string): T | undefined {
+  const entry = store.get(key);
+  if (!entry) return undefined;
+  if (entry.exp <= Date.now()) {
+    store.delete(key);
+    return undefined;
+  }
+  return entry.value;
+}
+
+function ttlSet<T>(store: Map<string, TtlEntry<T>>, key: string, value: T, ttlMs: number): void {
+  if (store.size >= 200) store.clear();
+  store.set(key, { value, exp: Date.now() + ttlMs });
+}
+
+export interface VenueReview {
+  author?: string;
+  text: string;
+  rating?: number;
+}
+
 export interface PlaceResult {
   placeId: string;
   name: string;
@@ -20,6 +57,7 @@ export interface PlaceResult {
   types?: string[];
   photoName?: string;
   priceLevel?: string;
+  reviews?: VenueReview[];
 }
 
 function apiKey(): string {
@@ -54,6 +92,11 @@ interface PlacesApiPlace {
   priceLevel?: string;
   location?: { latitude?: number; longitude?: number };
   photos?: { name?: string }[];
+  reviews?: {
+    authorAttribution?: { displayName?: string };
+    text?: { text?: string };
+    rating?: number;
+  }[];
 }
 
 function toPlace(p: PlacesApiPlace): PlaceResult | null {
@@ -71,24 +114,36 @@ function toPlace(p: PlacesApiPlace): PlaceResult | null {
     types: p.types,
     priceLevel: p.priceLevel,
     photoName: p.photos?.[0]?.name,
+    reviews: (p.reviews ?? [])
+      .flatMap((r) =>
+        r.text?.text
+          ? [{ author: r.authorAttribution?.displayName, text: r.text.text, rating: r.rating }]
+          : [],
+      )
+      .slice(0, 5),
   };
 }
 
 const PLACE_FIELDS =
-  "places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.types,places.priceLevel,places.location,places.photos";
+  "places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.types,places.priceLevel,places.location,places.photos,places.reviews.authorAttribution,places.reviews.text,places.reviews.rating";
 
-/** Text search biased to a circle around the polygon centroid. */
+/** Text search biased to a circle around the polygon centroid (10-min cache). */
 export async function searchPlaces(textQuery: string, geometry: IsoGeometry, maxResults = 40): Promise<PlaceResult[]> {
   const centroid = turf.centroid(geometry);
   const [lng, lat] = centroid.geometry.coordinates;
   const bbox = turf.bbox(geometry);
   const radius = Math.min(20000, Math.max(500, turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[3]], { units: "kilometers" }) * 500));
+  const key = `search:${textQuery}|${lat.toFixed(4)},${lng.toFixed(4)}|${Math.round(radius)}|${maxResults}`;
+  const hit = ttlGet(searchCache, key);
+  if (hit) return hit;
   const data = (await placesPost("places:searchText", PLACE_FIELDS, {
     textQuery,
     locationBias: { circle: { center: { latitude: lat, longitude: lng }, radius } },
     maxResultCount: Math.min(maxResults, 60),
   })) as { places?: PlacesApiPlace[] };
-  return (data.places ?? []).map(toPlace).filter((p): p is PlaceResult => p !== null);
+  const result = (data.places ?? []).map(toPlace).filter((p): p is PlaceResult => p !== null);
+  ttlSet(searchCache, key, result, SEARCH_CACHE_TTL_MS);
+  return result;
 }
 
 /** Strict point-in-polygon filter. */
@@ -107,12 +162,15 @@ export interface PersonMinutes {
   minutes: number | null;
 }
 
-/** One Valhalla matrix call. Sources = people, targets = places. */
+/** One Valhalla matrix call (10-min cache). Sources = people, targets = places. */
 async function matrixOnce(
   sources: { lat: number; lng: number }[],
   targets: { lat: number; lng: number }[],
   costing: Costing,
 ): Promise<(number | null)[][]> {
+  const key = `matrix:${costing}|${JSON.stringify(sources)}|${JSON.stringify(targets)}`;
+  const hit = ttlGet(matrixCache, key);
+  if (hit) return hit;
   const res = await fetch(`${VALHALLA_BASE}/sources_to_targets`, {
     method: "POST",
     headers: {
@@ -130,12 +188,14 @@ async function matrixOnce(
   const data = (await res.json()) as {
     sources_to_targets?: { time?: number }[][]; // time is in seconds
   };
-  return sources.map((_, i) =>
+  const result = sources.map((_, i) =>
     targets.map((_, j) => {
       const seconds = data.sources_to_targets?.[i]?.[j]?.time;
       return seconds != null ? seconds / 60 : null;
     }),
   );
+  ttlSet(matrixCache, key, result, MATRIX_CACHE_TTL_MS);
+  return result;
 }
 
 /**
@@ -155,8 +215,14 @@ export async function perPersonMinutes(
   const minutesPerPlace = new Map<string, PersonMinutes[]>(
     places.map((pl) => [pl.placeId, people.map((p) => ({ personId: p.id, minutes: null }))]),
   );
-  for (const [costing, group] of byCosting) {
-    const matrix = await matrixOnce(group, places, costing);
+  // One matrix call per costing, in parallel.
+  const matrices = await Promise.all(
+    [...byCosting.entries()].map(async ([costing, group]) => ({
+      group,
+      matrix: await matrixOnce(group, places, costing),
+    })),
+  );
+  for (const { group, matrix } of matrices) {
     group.forEach((person, i) => {
       places.forEach((place, j) => {
         const slot = minutesPerPlace.get(place.placeId)!.find((m) => m.personId === person.id)!;
@@ -246,8 +312,15 @@ export function isValidPhotoName(name: string): boolean {
 
 const ALLOWED_PHOTO_HOSTS = ["googleusercontent.com", "places.googleapis.com"];
 
+// 30-min in-memory cache of fetched photo bytes (keeps repeat UI renders and
+// cached re-runs from re-downloading over HTTP).
+const photoBytesCache = new Map<string, TtlEntry<{ bytes: Buffer; contentType: string }>>();
+
 export async function fetchPhoto(name: string, maxWidthPx: number, maxBytes: number): Promise<{ bytes: Buffer; contentType: string }> {
   if (!isValidPhotoName(name)) throw new Error("Invalid photo name");
+  const cacheKey = `${name}|${maxWidthPx}|${maxBytes}`;
+  const hit = ttlGet(photoBytesCache, cacheKey);
+  if (hit) return hit;
   const url = `${PLACES_BASE}/${name}/media?maxWidthPx=${maxWidthPx}&maxHeightPx=${maxWidthPx}`;
   let res = await fetch(url, {
     headers: { "X-Goog-Api-Key": apiKey() },
@@ -269,5 +342,7 @@ export async function fetchPhoto(name: string, maxWidthPx: number, maxBytes: num
   if (length > maxBytes) throw new Error("Photo exceeds size cap");
   const bytes = Buffer.from(await res.arrayBuffer());
   if (bytes.length > maxBytes) throw new Error("Photo exceeds size cap");
-  return { bytes, contentType };
+  const result = { bytes, contentType };
+  ttlSet(photoBytesCache, cacheKey, result, PHOTO_BYTES_CACHE_TTL_MS);
+  return result;
 }
