@@ -117,6 +117,8 @@ export default function Page() {
     setError(null);
     setSelectedId(null);
     setHoveredId(null);
+    setVenues(null);
+    setAnalyze(null);
     setStage("reach");
     setProgress(8);
     try {
@@ -141,11 +143,17 @@ export default function Page() {
       }
 
       setStage("places");
-      const query = [vibeStr, mustHavesStr].filter(Boolean).join(" ") || "restaurants cafes bars";
+      // Keep the query grounded in food/drink so specific vibes still return
+      // venues. On a partial overlap, only the included group's travel
+      // minutes are meaningful.
+      const query = `${vibeStr} ${mustHavesStr} restaurant bar cafe`.trim();
+      const reachable = iso.intersection
+        ? current
+        : current.filter((p) => iso.partial?.includedIds.includes(p.id));
       const placesRes = await fetch("/api/places", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ geometry, people: current, query }),
+        body: JSON.stringify({ geometry, people: reachable, query }),
         signal,
       });
       const placesData = (await placesRes.json()) as { venues?: VenueResult[]; error?: string };
@@ -174,6 +182,8 @@ export default function Page() {
     } catch (err) {
       if (signal.aborted) return;
       setError(err instanceof Error ? err.message : "Something went wrong");
+      setVenues(null);
+      setAnalyze(null);
       setStage("done");
     }
   }, []);
@@ -191,13 +201,16 @@ export default function Page() {
     setActivePreset("");
   };
 
-  const removePerson = (id: string) => setPeople((ps) => ps.filter((p) => p.id !== id));
+  const removePerson = (id: string) => {
+    if (people.length <= 2) return;
+    setPeople((ps) => ps.filter((p) => p.id !== id));
+  };
 
   const addPerson = () => {
     if (people.length >= 12) return;
     setPeople((ps) => [
       ...ps,
-      { id: personId(ps.length), label: `Person ${ps.length + 1}`, lat: 25.82, lng: -80.19, costing: "auto" as Costing, timeMinutes: 20 },
+      { id: personId(ps.length), label: "", name: "", lat: 25.82, lng: -80.19, costing: "auto" as Costing, timeMinutes: 20 },
     ]);
   };
 
@@ -207,7 +220,9 @@ export default function Page() {
       const next = presetToPeople(builtIn);
       setPeople(next);
       setActivePreset(presetId);
-      void runFlow(next, vibe, mustHaves);
+      setVibe("");
+      setMustHaves("");
+      void runFlow(next, "", "");
       return;
     }
     const saved = savedPresets.find((p) => p.id === presetId);
@@ -354,6 +369,10 @@ export default function Page() {
         const next = applyPlan(data, `Plan: ${message}`);
         setPlanInput("");
         void runFlow(next, data.vibe ?? vibe, mustHaves);
+      } else if (data.vibe) {
+        // "make it quiet patio" — a vibe-only edit still re-ranks.
+        setVibe(data.vibe);
+        void runFlow(people, data.vibe, mustHaves);
       }
     } catch (err) {
       setPlanMessage(err instanceof Error ? err.message : "Planner failed");
@@ -559,8 +578,9 @@ export default function Page() {
                         />
                         <button
                           onClick={() => removePerson(person.id)}
-                          className="shrink-0 text-xs text-neutral-400 hover:text-red-600"
-                          aria-label={`Remove ${person.label}`}
+                          disabled={people.length <= 2}
+                          className="shrink-0 text-xs text-neutral-400 hover:text-red-600 disabled:opacity-30 disabled:hover:text-neutral-400"
+                          aria-label={`Remove ${person.label || "person"}`}
                         >
                           ✕
                         </button>
@@ -771,8 +791,8 @@ export default function Page() {
                 </>
               )}
 
-              {!running && !analyze && venues && venues.length === 0 && (
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">No places found inside the common area.</p>
+              {!running && venues && venues.length === 0 && (
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">No places matched — try a broader vibe or larger travel budget.</p>
               )}
               {!running && !analyze && venues && venues.length > 0 && (
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">Places found — AI ranking…</p>

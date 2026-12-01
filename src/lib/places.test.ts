@@ -39,6 +39,15 @@ describe("perPersonMinutes", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  it("returns null minutes and does not throw when Valhalla 400s", async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 400, text: async () => "bad request" });
+    const result = await perPersonMinutes(
+      [{ id: "a", lat: 25.8, lng: -80.13, costing: "auto" }],
+      [venue],
+    );
+    expect(result.get("ChIJtest")).toEqual([{ personId: "a", minutes: null }]);
+  });
+
   it("maps Valhalla seconds to minutes for one person and venue", async () => {
     mockFetch.mockResolvedValue({
       ok: true,

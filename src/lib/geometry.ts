@@ -7,6 +7,8 @@ import type { IsoGeometry } from "./types";
  */
 
 export function intersect(geometries: IsoGeometry[]): IsoGeometry | null {
+  if (geometries.length === 0) return null;
+  if (geometries.length === 1) return geometries[0]; // turf requires at least 2
   const fc = turf.featureCollection(geometries.map((g) => turf.feature(g, {})));
   const result = turf.intersect(fc) as GeoJSON.Feature | null;
   if (!result || !result.geometry) return null;

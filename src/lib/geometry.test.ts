@@ -18,6 +18,17 @@ function square(centerX: number, centerY: number, half = 1): IsoGeometry {
   };
 }
 
+describe("intersect edge cases", () => {
+  it("returns null for zero geometries", () => {
+    expect(intersect([])).toBeNull();
+  });
+
+  it("returns the geometry itself for a single geometry", () => {
+    const g = square(0, 0);
+    expect(intersect([g])).toBe(g);
+  });
+});
+
 describe("N-way Turf intersection", () => {
   it("intersects overlapping polygons", () => {
     const a = square(0, 0);

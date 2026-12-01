@@ -127,18 +127,20 @@ function toPlace(p: PlacesApiPlace): PlaceResult | null {
 const PLACE_FIELDS =
   "places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.types,places.priceLevel,places.location,places.photos,places.reviews.authorAttribution,places.reviews.text,places.reviews.rating";
 
-/** Text search biased to a circle around the polygon centroid (10-min cache). */
-export async function searchPlaces(textQuery: string, geometry: IsoGeometry, maxResults = 40): Promise<PlaceResult[]> {
-  const centroid = turf.centroid(geometry);
-  const [lng, lat] = centroid.geometry.coordinates;
+/** Text search restricted to the polygon bbox (10-min cache). */
+export async function searchPlaces(textQuery: string, geometry: IsoGeometry, maxResults = 20): Promise<PlaceResult[]> {
   const bbox = turf.bbox(geometry);
-  const radius = Math.min(20000, Math.max(500, turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[3]], { units: "kilometers" }) * 500));
-  const key = `search:${textQuery}|${lat.toFixed(4)},${lng.toFixed(4)}|${Math.round(radius)}|${maxResults}`;
+  const key = `search:${textQuery}|${bbox.map((n) => n.toFixed(4)).join(",")}|${maxResults}`;
   const hit = ttlGet(searchCache, key);
   if (hit) return hit;
   const data = (await placesPost("places:searchText", PLACE_FIELDS, {
     textQuery,
-    locationBias: { circle: { center: { latitude: lat, longitude: lng }, radius } },
+    locationRestriction: {
+      rectangle: {
+        low: { latitude: bbox[1], longitude: bbox[0] },
+        high: { latitude: bbox[3], longitude: bbox[2] },
+      },
+    },
     maxResultCount: Math.min(maxResults, 60),
   })) as { places?: PlacesApiPlace[] };
   const result = (data.places ?? []).map(toPlace).filter((p): p is PlaceResult => p !== null);
@@ -217,12 +219,26 @@ export async function perPersonMinutes(
   const minutesPerPlace = new Map<string, PersonMinutes[]>(
     places.map((pl) => [pl.placeId, people.map((p) => ({ personId: p.id, minutes: null }))]),
   );
-  // One matrix call per costing, in parallel.
+  // One matrix call per costing, in parallel. Valhalla max-distance 400s are
+  // neutralized twice: pre-filter people >200km from the venue centroid,
+  // then catch any residual 400 and leave that group unrouted (minutes null).
+  const centroid = turf.center(
+    turf.featureCollection(places.map((pl) => turf.point([pl.lng, pl.lat]))),
+  ).geometry.coordinates;
   const matrices = await Promise.all(
-    [...byCosting.entries()].map(async ([costing, group]) => ({
-      group,
-      matrix: await matrixOnce(group, places, costing),
-    })),
+    [...byCosting.entries()].map(async ([costing, group]) => {
+      const nearby = group.filter(
+        (p) => turf.distance([p.lng, p.lat], centroid, { units: "kilometers" }) <= 200,
+      );
+      if (nearby.length === 0) return { group: [], matrix: [] as (number | null)[][] };
+      let matrix: (number | null)[][] = nearby.map(() => places.map(() => null));
+      try {
+        matrix = await matrixOnce(nearby, places, costing);
+      } catch {
+        // leave nulls — never throw the 400 up to the UI
+      }
+      return { group: nearby, matrix };
+    }),
   );
   for (const { group, matrix } of matrices) {
     group.forEach((person, i) => {
@@ -249,7 +265,13 @@ export async function autocomplete(input: string, sessionToken?: string): Promis
   const data = (await placesPost(
     "places:autocomplete",
     "suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat",
-    { input, sessionToken, includedRegionCodes: ["US"], languageCode: "en" },
+    {
+      input,
+      sessionToken,
+      includedRegionCodes: ["US"],
+      languageCode: "en",
+      locationBias: { circle: { center: { latitude: 25.82, longitude: -80.19 }, radius: 50000 } },
+    },
   )) as {
     suggestions?: {
       placePrediction?: {
