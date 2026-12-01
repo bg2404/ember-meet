@@ -95,7 +95,7 @@ const STAGE_LABEL: Record<Stage, string> = {
   done: "",
 };
 
-type PlaceFilter = "all" | "top" | "fair" | "saved";
+type PlaceFilter = string;
 
 function loadSavedPlaceIds(): Set<string> {
   try {
@@ -128,14 +128,14 @@ export default function Page() {
   const [stage, setStage] = useState<Stage>("idle");
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [vibe, setVibe] = useState("");
-  const [mustHaves, setMustHaves] = useState("");
+  const [vibe, setVibe] = useState(() => PRESETS[0].vibe ?? "");
+  const [mustHaves, setMustHaves] = useState(() => (PRESETS[0].mustHaves ?? []).join(", "));
   const [venues, setVenues] = useState<VenueResult[] | null>(null);
   const [analyze, setAnalyze] = useState<{
     winner: { placeId: string; name: string; score: number; why: string };
     backups: { placeId: string; name: string; score: number; why: string }[];
     summary: string;
-    stage1Scores: { placeId: string; score: number; oneLine: string }[];
+    stage1Scores: { placeId: string; score: number; oneLine: string; matchedTags: string[] }[];
   } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -193,6 +193,7 @@ export default function Page() {
     setHoveredId(null);
     setVenues(null);
     setAnalyze(null);
+    setFilter("all");
     setStage("reach");
     setProgress(8);
     try {
@@ -255,7 +256,7 @@ export default function Page() {
       const analyzeRes = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ venues: found, vibe: vibeStr || undefined }),
+        body: JSON.stringify({ venues: found, vibe: vibeStr || undefined, mustHaves: parseMustHaves(mustHavesStr) }),
         signal,
       });
       const analyzeData = (await analyzeRes.json()) as typeof analyze & { error?: string };
@@ -276,7 +277,7 @@ export default function Page() {
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    void runFlow(people, "", "");
+    void runFlow(people, PRESETS[0].vibe ?? "", (PRESETS[0].mustHaves ?? []).join(", "));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -320,11 +321,13 @@ export default function Page() {
     const builtIn = PRESETS.find((p) => p.id === presetId);
     if (builtIn) {
       const next = presetToPeople(builtIn);
+      const nextVibe = builtIn.vibe ?? "";
+      const nextMustHaves = (builtIn.mustHaves ?? []).join(", ");
       setPeople(next);
       setActivePreset(presetId);
-      setVibe("");
-      setMustHaves("");
-      void runFlow(next, "", "");
+      setVibe(nextVibe);
+      setMustHaves(nextMustHaves);
+      void runFlow(next, nextVibe, nextMustHaves);
       return;
     }
     const saved = savedPresets.find((p) => p.id === presetId);
@@ -365,10 +368,12 @@ export default function Page() {
       const fallback = PRESETS[0];
       setActivePreset(fallback.id);
       const next = presetToPeople(fallback);
+      const nextVibe = fallback.vibe ?? "";
+      const nextMustHaves = (fallback.mustHaves ?? []).join(", ");
       setPeople(next);
-      setVibe("");
-      setMustHaves("");
-      void runFlow(next, "", "");
+      setVibe(nextVibe);
+      setMustHaves(nextMustHaves);
+      void runFlow(next, nextVibe, nextMustHaves);
     }
   };
 
@@ -574,18 +579,42 @@ export default function Page() {
     });
   }, [venues, analyze]);
 
-  const filteredCards = useMemo(() => {
-    switch (filter) {
-      case "top":
-        return rankedCards.filter((v) => (v.rating ?? 0) >= 4.5);
-      case "fair":
-        return rankedCards.filter((v) => v.withinAllLimits);
-      case "saved":
-        return rankedCards.filter((v) => savedPlaces.has(v.placeId));
-      default:
-        return rankedCards;
+  const tagsOf = useCallback(
+    (placeId: string): string[] => analyze?.stage1Scores.find((s) => s.placeId === placeId)?.matchedTags ?? [],
+    [analyze],
+  );
+
+  const tagChips = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const v of rankedCards) {
+      for (const tag of tagsOf(v.placeId)) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
     }
-  }, [rankedCards, filter, savedPlaces]);
+    const activeTags = parseMustHaves(mustHaves);
+    const prioritized: { tag: string; count: number }[] = [];
+    for (const tag of activeTags) {
+      const count = counts.get(tag) ?? 0;
+      if (count >= 1 && !prioritized.some((c) => c.tag === tag)) {
+        prioritized.push({ tag, count });
+      }
+    }
+    const frequent = [...counts.entries()]
+      .filter(([tag]) => !prioritized.some((c) => c.tag === tag))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([tag, count]) => ({ tag, count }));
+    return [...prioritized, ...frequent].slice(0, 4);
+  }, [rankedCards, tagsOf, mustHaves]);
+
+  const filteredCards = useMemo(() => {
+    if (filter === "saved") {
+      return rankedCards.filter((v) => savedPlaces.has(v.placeId));
+    }
+    if (filter === "all") {
+      return rankedCards;
+    }
+    return rankedCards.filter((v) => tagsOf(v.placeId).includes(filter));
+  }, [rankedCards, filter, savedPlaces, tagsOf]);
 
   return (
     <div className={`${dark ? "dark" : ""} flex h-dvh w-full overflow-hidden bg-stone-100 text-neutral-900 dark:bg-[#17181a] dark:text-neutral-100`}>
@@ -676,6 +705,31 @@ export default function Page() {
                   </button>
                 )}
               </section>
+
+              {!editOpen && (vibe.trim() || parseMustHaves(mustHaves).length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Vibe and must-haves summary">
+                  {vibe.trim() && (
+                    <span className="min-w-0 truncate font-medium text-neutral-600 dark:text-neutral-300">{vibe}</span>
+                  )}
+                  {parseMustHaves(mustHaves).slice(0, 2).map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap dark:border-neutral-700 dark:bg-neutral-800"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                  {parseMustHaves(mustHaves).length > 2 && (
+                    <span className="text-[11px] text-neutral-500 dark:text-neutral-400">+{parseMustHaves(mustHaves).length - 2}</span>
+                  )}
+                  <button
+                    onClick={() => setEditOpen(true)}
+                    className="ml-auto shrink-0 text-xs font-medium text-neutral-500 underline-offset-2 transition hover:text-neutral-800 hover:underline dark:text-neutral-400 dark:hover:text-neutral-200"
+                  >
+                    Edit
+                  </button>
+                </div>
+              )}
 
               {editOpen && (
                 <section className="flex flex-col gap-2.5 rounded-2xl border border-neutral-200 p-3 dark:border-neutral-700">
@@ -910,8 +964,7 @@ export default function Page() {
                     {(
                       [
                         { id: "all", label: "All" },
-                        { id: "top", label: "Top rated" },
-                        { id: "fair", label: "Fair travel" },
+                        ...tagChips.map((c) => ({ id: c.tag, label: `${c.tag} ${c.count}` })),
                         { id: "saved", label: savedPlaces.size > 0 ? `Saved (${savedPlaces.size})` : "Saved" },
                       ] as { id: PlaceFilter; label: string }[]
                     ).map((f) => (
@@ -997,7 +1050,12 @@ export default function Page() {
                                 {whyOf(v.placeId) ?? score?.oneLine ?? ""}
                               </p>
                               {score && (
-                                <p className="mt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">{Math.round(score.score)}% match</p>
+                                <p className="mt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                                  {Math.round(score.score)}% match
+                                  {tagsOf(v.placeId).slice(0, 2).map((tag) => (
+                                    <span key={tag} className="font-normal text-neutral-500 dark:text-neutral-400"> · {tag}</span>
+                                  ))}
+                                </p>
                               )}
                             </div>
                             {v.photoName && (

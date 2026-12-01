@@ -84,10 +84,16 @@ FINAL SCORE = sum(criterion score * weight), rounded to one decimal.
 STAGE 1 (BATCHES OF 5, MINIMAL EFFORT)
 You will be shown exactly five venues with their photos. Return strict JSON
 only, no prose, in this exact shape:
-{"scores":[{"placeId":"...","score":0.0,"equity":0,"quality":0,"photo":0,"vibe":0,"price":0,"oneLine":"..."}]}
+{"scores":[{"placeId":"...","score":0.0,"equity":0,"quality":0,"photo":0,"vibe":0,"price":0,"oneLine":"...","matchedTags":["..."]}]}
 Give oneLine a short, specific reason naming the worst-off member, e.g.
 "Worst trip 18 min for Doral, photo shows bright patio bar." Keep the
 scores array in the same order as the venues you were given.
+matchedTags is a short array (0–3 items) naming which of the requested
+mustHaves tags clearly match the venue based on its types, photo, and
+reviews. When no mustHaves were provided, use concise 1–2 word venue
+attributes instead, e.g. "Outdoor Patio", "Great Cocktails", "Date Night",
+"Group Friendly", "Waterfront". Only include a tag when there is clear
+evidence for it; return an empty array when nothing clearly matches.
 
 STAGE 2 (TOP 4 FINALISTS, MEDIUM EFFORT)
 You will be shown your four highest-scoring venues from Stage 1 with photos

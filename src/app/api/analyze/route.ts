@@ -15,6 +15,7 @@ export interface AnalyzeVenue {
   userRatingCount?: number;
   priceLevel?: string;
   photoName?: string;
+  reviews?: { text: string }[];
   travelMinutes: { personId: string; label: string; minutes: number | null }[];
 }
 
@@ -27,6 +28,7 @@ interface BatchScore {
   vibe: number;
   price: number;
   oneLine: string;
+  matchedTags: string[];
 }
 
 const STAGE1_SYSTEM = `You are a Stage 1 venue batch scorer for EmberMeet. Score the 5 venues in the user message with the developer rubric. Output strict JSON only: {"scores":[...]} in the same order.`;
@@ -37,13 +39,20 @@ function venueText(v: AnalyzeVenue): string {
   const worst = v.travelMinutes
     .filter((t) => t.minutes != null)
     .sort((a, b) => (b.minutes ?? 0) - (a.minutes ?? 0))[0];
+  const reviewSnippets = (v.reviews ?? [])
+    .slice(0, 2)
+    .map((r) => r.text?.trim().slice(0, 120))
+    .filter(Boolean);
   return [
     `placeId=${v.placeId} name="${v.name}"`,
     `types=${v.types?.join(",") ?? "unknown"} priceLevel=${v.priceLevel ?? "unknown"}`,
     `rating=${v.rating ?? "unknown"} reviews=${v.userRatingCount ?? "unknown"}`,
     `travelMinutes=${v.travelMinutes.map((t) => `${t.label}:${t.minutes ?? "none"}`).join(", ")}`,
     worst ? `worstTrip=${worst.label} ${worst.minutes}min` : "no travel data",
-  ].join(" | ");
+    reviewSnippets.length > 0 ? `reviewSnippets=${reviewSnippets.join(" // ")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" | ");
 }
 
 async function photoBase64(v: AnalyzeVenue): Promise<string | null> {
@@ -63,7 +72,7 @@ function batches<T>(items: T[], size: number): T[][] {
 }
 
 export async function POST(req: NextRequest) {
-  let body: { venues?: unknown; vibe?: unknown };
+  let body: { venues?: unknown; vibe?: unknown; mustHaves?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -71,6 +80,9 @@ export async function POST(req: NextRequest) {
   }
   const venues = body.venues as AnalyzeVenue[] | undefined;
   const vibe = typeof body.vibe === "string" ? body.vibe : undefined;
+  const mustHaves = Array.isArray(body.mustHaves)
+    ? (body.mustHaves as unknown[]).filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+    : undefined;
   if (!Array.isArray(venues) || venues.length === 0 || venues.length > 40) {
     return NextResponse.json({ error: "Provide 1–40 venues to rank" }, { status: 400 });
   }
@@ -96,11 +108,12 @@ export async function POST(req: NextRequest) {
     system: STAGE1_SYSTEM,
     user: [
       vibe ? `vibe=${vibe}` : "vibe=(none)",
+      mustHaves && mustHaves.length > 0 ? `mustHaves=${mustHaves.join(", ")}` : "mustHaves=(none)",
       ...batch.map((v, j) => `${j + 1}. ${venueText(v)}`),
     ].join("\n"),
     reasoningEffort: "minimal",
     promptCacheKey: "ember-triage-v1",
-    cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe },
+    cacheKeyPayload: { batch: batch.map((v) => v.placeId), vibe, mustHaves },
     maxTokens: 2048,
   });
 
@@ -142,7 +155,9 @@ export async function POST(req: NextRequest) {
       stage1.push(await runBatch(venueBatches[0], 0));
       stage1.push(...(await Promise.all(venueBatches.slice(1).map((batch, i) => runBatch(batch, i + 1)))));
     }
-    const allScores = stage1.flatMap((s) => s.scores);
+    const allScores = stage1.flatMap((s) =>
+      s.scores.map((sc) => ({ ...sc, matchedTags: Array.isArray(sc.matchedTags) ? sc.matchedTags : [] })),
+    );
     const byId = new Map(venues.map((v) => [v.placeId, v]));
     const ranked = [...allScores]
       .sort((a, b) => b.score - a.score)

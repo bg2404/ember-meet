@@ -4,12 +4,16 @@ export interface Preset {
   id: string;
   name: string;
   people: Omit<Person, "id">[];
+  vibe?: string;
+  mustHaves?: string[];
 }
 
 export const PRESETS: Preset[] = [
   {
     id: "date-night",
     name: "Date night",
+    vibe: "Cozy wine & cocktails",
+    mustHaves: ["Date Night", "Great Cocktails", "Easy Conversation"],
     people: [
       { name: "Jason", label: "Sunset Harbour", lat: 25.8024, lng: -80.13, costing: "bicycle", timeMinutes: 25 },
       { name: "Lucia", label: "Coral Gables", lat: 25.7215, lng: -80.2614, costing: "auto", timeMinutes: 16 },
@@ -18,6 +22,8 @@ export const PRESETS: Preset[] = [
   {
     id: "mixed-commute",
     name: "Mixed commute",
+    vibe: "Casual craft drinks & bites",
+    mustHaves: ["Craft Drinks", "Patio", "Quick Bites"],
     people: [
       { name: "Cal", label: "Brickell", lat: 25.7617, lng: -80.1918, costing: "pedestrian", timeMinutes: 22 },
       { name: "Lucia", label: "Wynwood", lat: 25.8018, lng: -80.1997, costing: "bicycle", timeMinutes: 18 },
@@ -27,6 +33,8 @@ export const PRESETS: Preset[] = [
   {
     id: "suburb-brunch",
     name: "Suburb brunch",
+    vibe: "Sunny weekend brunch",
+    mustHaves: ["Great Brunch", "Outdoor Patio", "Easy Parking"],
     people: [
       { name: "Boobie", label: "Doral", lat: 25.8151, lng: -80.278, costing: "auto", timeMinutes: 25 },
       { name: "Dre", label: "Pinecrest", lat: 25.6772, lng: -80.3064, costing: "auto", timeMinutes: 20 },
@@ -36,6 +44,8 @@ export const PRESETS: Preset[] = [
   {
     id: "north-coast",
     name: "North coast",
+    vibe: "Waterfront seafood & drinks",
+    mustHaves: ["Waterfront", "Seafood", "Casual Vibe"],
     people: [
       { name: "Raul", label: "Fort Lauderdale", lat: 26.1224, lng: -80.1377, costing: "auto", timeMinutes: 20 },
       { name: "Lucia", label: "Hollywood Beach", lat: 26.0119, lng: -80.1317, costing: "bicycle", timeMinutes: 18 },
@@ -45,6 +55,8 @@ export const PRESETS: Preset[] = [
   {
     id: "south-fl-crew",
     name: "South FL crew",
+    vibe: "Lively dinner or rooftop lounge",
+    mustHaves: ["Group Friendly", "Outdoor Patio", "Late Night"],
     people: [
       { name: "Jason", label: "South Beach", lat: 25.7825, lng: -80.13, costing: "bicycle", timeMinutes: 30 },
       { name: "Lucia", label: "Doral", lat: 25.8151, lng: -80.278, costing: "auto", timeMinutes: 26 },
